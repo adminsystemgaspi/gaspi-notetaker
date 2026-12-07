@@ -27,7 +27,7 @@ function toBuffer(value) {
 function createMock(options = {}) {
   let idSeq = 0;
   const nextId = (prefix) => `${prefix}_${(++idSeq).toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
-  const state = { properties: {}, cache: new Map(), spreadsheets: new Map(), folders: new Map(), files: new Map(), uploads: new Map(), fetchLog: [], logs: [] };
+  const state = { reads: {}, lock: { held: false }, properties: {}, cache: new Map(), spreadsheets: new Map(), folders: new Map(), files: new Map(), uploads: new Map(), fetchLog: [], logs: [] };
 
   // ---------- Blob ----------
   function Blob(bytes, contentType, name) {
@@ -87,12 +87,19 @@ function createMock(options = {}) {
   };
 
   // ---------- Sheets ----------
-  function Sheet(name) { this.name = name; this.rows = []; this.frozen = 0; }
-  Sheet.prototype._store = function (v) {
+  // textUntilRow: baris terakhir yang diformat teks ("@"). Di luar itu, Sheets asli mengubah
+  // teks seperti "2026-12-07", "true", atau "42" menjadi tanggal, boolean, atau angka.
+  function Sheet(name) { this.name = name; this.rows = []; this.frozen = 0; this.textUntilRow = 0; }
+  Sheet.prototype._store = function (v, rowIndex) {
     if (v === null || v === undefined) return '';
     if (typeof v === 'string') {
       if (v.startsWith("'")) return v.slice(1); // apostrof disembunyikan, isi tetap teks
       if (v.startsWith('=')) return { formula: v }; // tanda formula injection
+      if (rowIndex > this.textUntilRow) {
+        if (/^\d{4}-\d{2}-\d{2}(T[\d:.]+Z)?$/.test(v)) return new (sandboxRef ? sandboxRef.Date : Date)(v.length === 10 ? v + 'T00:00:00+07:00' : v);
+        if (/^(true|false)$/i.test(v)) return v.toLowerCase() === 'true';
+        if (/^-?\d+(\.\d+)?$/.test(v) && !/^0\d/.test(v)) return Number(v);
+      }
       return v;
     }
     return v;
@@ -125,6 +132,7 @@ function createMock(options = {}) {
     if (row < 1 || col < 1 || numRows < 1 || numCols < 1) throw new Error('Invalid range');
     return {
       getValues() {
+        state.reads[sheet.name] = (state.reads[sheet.name] || 0) + 1;
         const out = [];
         for (let r = 0; r < numRows; r++) {
           const src = sheet.rows[row - 1 + r] || [];
@@ -140,10 +148,13 @@ function createMock(options = {}) {
       setValues(values) {
         if (values.length !== numRows || values.some((l) => l.length !== numCols)) throw new Error('Dimension mismatch');
         sheet._ensure(row + numRows - 1, col + numCols - 1);
-        for (let r = 0; r < numRows; r++) for (let c = 0; c < numCols; c++) sheet.rows[row - 1 + r][col - 1 + c] = sheet._store(values[r][c]);
+        for (let r = 0; r < numRows; r++) for (let c = 0; c < numCols; c++) sheet.rows[row - 1 + r][col - 1 + c] = sheet._store(values[r][c], row + r);
         return this;
       },
-      setNumberFormat() { return this; }
+      setNumberFormat(fmt) {
+        if (fmt === '@') sheet.textUntilRow = Math.max(sheet.textUntilRow, row + numRows - 1);
+        return this;
+      }
     };
   };
 
@@ -209,12 +220,11 @@ function createMock(options = {}) {
     },
     remove(k) { state.cache.delete(k); }
   };
-  let lockHeld = false;
   const LockService = {
     getScriptLock: () => ({
-      tryLock: () => { lockHeld = true; return true; },
-      releaseLock: () => { lockHeld = false; },
-      hasLock: () => lockHeld
+      tryLock: () => { state.lock.held = true; return true; },
+      releaseLock: () => { state.lock.held = false; },
+      hasLock: () => state.lock.held
     })
   };
 

@@ -112,15 +112,19 @@ var Users_ = (function () {
           if (activeAdmins.length <= 1) throw new AppError_('forbidden', 'Harus ada minimal satu Superadmin aktif.');
         }
         patch.status = status;
-        // Menaikkan sessionVersion mengakhiri semua sesi akun yang dinonaktifkan.
-        patch.sessionVersion = String(Util_.toInt(target.sessionVersion, 1) + 1);
         statusAction = status === Config_.USER_STATUS.ACTIVE ? 'user.activated' : 'user.deactivated';
       }
     }
     if (!changed.length && !statusAction) return { user: publicView(target) };
 
     patch.updatedAt = Util_.nowIso();
-    var updated = Db_.withLock(function () { return Db_.update('Users', target.id, patch); });
+    var updated = Db_.withLock(function () {
+      if (statusAction) {
+        // Menaikkan sessionVersion mengakhiri semua sesi akun. Dibaca di dalam lock agar tidak basi.
+        patch.sessionVersion = String(Util_.toInt(Db_.findById('Users', target.id).sessionVersion, 1) + 1);
+      }
+      return Db_.update('Users', target.id, patch);
+    });
     if (changed.length) {
       Log_.write({ action: 'user.updated', userId: actor.id, username: actor.username, targetType: 'user', targetId: target.id, details: { fields: changed, targetUsername: target.username } });
     }
@@ -137,11 +141,13 @@ var Users_ = (function () {
       throw new AppError_('forbidden', 'Untuk akun sendiri, gunakan menu Ganti kata sandi di halaman Profil.');
     }
     var tempPassword = Password_.temporary();
+    // Hashing sengaja lambat; dikerjakan di luar lock agar pengguna lain tidak tertahan.
+    var passwordHash = Password_.hash(tempPassword);
     var updated = Db_.withLock(function () {
       return Db_.update('Users', target.id, {
-        passwordHash: Password_.hash(tempPassword),
+        passwordHash: passwordHash,
         mustChangePassword: 'true',
-        sessionVersion: String(Util_.toInt(target.sessionVersion, 1) + 1),
+        sessionVersion: String(Util_.toInt(Db_.findById('Users', target.id).sessionVersion, 1) + 1),
         updatedAt: Util_.nowIso()
       });
     });

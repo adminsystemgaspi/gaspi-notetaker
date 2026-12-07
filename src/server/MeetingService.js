@@ -59,6 +59,7 @@ var Meetings_ = (function () {
       total: rows.length,
       limit: limit,
       offset: offset,
+      maxUploadMb: Settings_.getNumber('max_upload_mb', 500),
       items: rows.slice(offset, offset + limit).map(function (m) { return summaryView(m, names); })
     };
   }

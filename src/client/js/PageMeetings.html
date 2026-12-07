@@ -2,9 +2,8 @@
   /** Riwayat meeting dan detail meeting. */
   (function () {
     var el = App.el;
-    var listState = { q: '', statusGroup: '', offset: 0 };
-
     App.pages.meetings = function (container, ctx) {
+      var listState = App.pageState.meetings = App.pageState.meetings || { q: '', statusGroup: '', offset: 0 };
       var showOwner = App.isSuperadmin();
       var results = el('div');
       var search = el('input', { class: 'input', id: 'm-search', type: 'search', placeholder: 'Judul atau Meeting ID', value: listState.q, maxlength: 100 });
@@ -12,7 +11,7 @@
         ['', 'Semua status'], ['active', 'Dalam proses'], ['completed', 'Selesai'], ['failed', 'Gagal']
       ].map(function (o) { return el('option', { value: o[0], selected: o[0] === listState.statusGroup }, o[1]); }));
       var uploadBtn = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('upload') + '<span>Unggah rekaman</span>' });
-      uploadBtn.addEventListener('click', function () { App.openUpload(); });
+      uploadBtn.addEventListener('click', function () { App.openUpload(App.limits.maxUploadMb); });
 
       function load() {
         App.clear(results).appendChild(App.skeleton(6));
@@ -20,6 +19,7 @@
         return App.api('meetings.list', { q: listState.q, statusGroup: listState.statusGroup, offset: listState.offset, limit: 20 })
           .then(function (data) {
             if (ctx.stale()) return;
+            App.limits.maxUploadMb = data.maxUploadMb;
             App.clear(results);
             if (!data.total) {
               var filtered = listState.q || listState.statusGroup;

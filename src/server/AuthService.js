@@ -157,12 +157,12 @@ var Auth_ = (function () {
     if (policy) throw new AppError_('weak_password', policy);
     if (next === current) throw new AppError_('same_password', 'Kata sandi baru harus berbeda dari yang lama.');
 
-    var newVersion = String(Util_.toInt(user.sessionVersion, 1) + 1);
+    var passwordHash = Password_.hash(next); // di luar lock: hashing sengaja lambat
     var updated = Db_.withLock(function () {
       return Db_.update('Users', user.id, {
-        passwordHash: Password_.hash(next),
+        passwordHash: passwordHash,
         mustChangePassword: 'false',
-        sessionVersion: newVersion,
+        sessionVersion: String(Util_.toInt(Db_.findById('Users', user.id).sessionVersion, 1) + 1),
         updatedAt: Util_.nowIso()
       });
     });

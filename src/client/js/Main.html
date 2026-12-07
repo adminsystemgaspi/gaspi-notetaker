@@ -12,6 +12,8 @@
     }
 
     App.startSession = function (token, user) {
+      App.pageState = {};
+      App.limits = {};
       App.session.token = token;
       App.session.user = user;
       if (user.mustChangePassword) App.pages.forceChangePassword();

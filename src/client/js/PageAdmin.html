@@ -241,7 +241,6 @@
       'system.setup': 'Setup sistem', 'system.superadmin_created': 'Superadmin pertama dibuat', 'system.password_reset': 'Reset kata sandi dari editor'
     };
     var ACTION_GROUPS = [['', 'Semua aktivitas'], ['auth', 'Masuk dan keluar'], ['user', 'Akun'], ['meeting', 'Meeting'], ['template', 'Template'], ['settings', 'Pengaturan'], ['worker', 'AI Worker'], ['system', 'Sistem']];
-    var logState = { action: '', dateFrom: '', dateTo: '', offset: 0 };
 
     function describe(row) {
       var d = row.details || {};
@@ -259,6 +258,7 @@
     }
 
     App.pages.logs = function (container, ctx) {
+      var logState = App.pageState.logs = App.pageState.logs || { action: '', dateFrom: '', dateTo: '', offset: 0 };
       var results = el('div');
       var action = el('select', { class: 'select', id: 'l-action' }, ACTION_GROUPS.map(function (g) { return el('option', { value: g[0], selected: g[0] === logState.action }, g[1]); }));
       var from = el('input', { class: 'input', id: 'l-from', type: 'date', value: logState.dateFrom });

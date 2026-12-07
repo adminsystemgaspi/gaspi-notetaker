@@ -9,7 +9,11 @@
     session: { token: null, user: null },
     config: null,
     pages: {},
-    routeSeq: 0
+    routeSeq: 0,
+    // Filter dan halaman tabel. Dikosongkan setiap kali ada yang masuk, agar akun berikutnya
+    // di perangkat yang sama tidak mewarisi filter akun sebelumnya.
+    pageState: {},
+    limits: {}
   };
 
   /** Panggil server: App.api('meetings.list', {...}) -> Promise data, atau reject {code, message}. */

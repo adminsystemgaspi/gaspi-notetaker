@@ -55,6 +55,7 @@
     App.pages.dashboard = function (container, ctx) {
       return App.api('dashboard.get').then(function (d) {
         if (ctx.stale()) return;
+        App.limits.maxUploadMb = d.maxUploadMb;
         App.clear(container);
         var uploadBtn = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('upload') + '<span>Unggah rekaman</span>' });
         uploadBtn.addEventListener('click', function () { App.openUpload(d.maxUploadMb); });
@@ -116,13 +117,18 @@
         progressWrap
       ]);
 
-      cancel.addEventListener('click', function () {
-        if (state.running) {
-          state.cancelled = true;
-          if (state.uploadId) App.api('meetings.cancelUpload', { uploadId: state.uploadId }).catch(function () {});
-        }
-        App.closeDialog();
-      });
+      // Dialog bisa tertutup karena tombol Batal, navigasi, atau sesi berakhir.
+      // Dalam semua kasus itu unggahan yang sedang berjalan dihentikan dan sesi unggah di Drive dibatalkan.
+      function stopUpload() {
+        window.removeEventListener('beforeunload', warnLeave);
+        if (!state.running) return;
+        state.cancelled = true;
+        state.running = false;
+        if (state.uploadId && App.session.token) App.api('meetings.cancelUpload', { uploadId: state.uploadId }).catch(function () {});
+      }
+      function warnLeave(e) { e.preventDefault(); e.returnValue = ''; }
+
+      cancel.addEventListener('click', App.closeDialog);
 
       function setProgress(sent, total) {
         var pct = total ? Math.floor((sent / total) * 100) : 0;
@@ -140,6 +146,7 @@
         if (maxUploadMb && f.size > maxUploadMb * 1048576) return App.formError(errorBox, { message: 'Ukuran file melebihi ' + maxUploadMb + ' MB.' });
 
         state.running = true;
+        window.addEventListener('beforeunload', warnLeave);
         submit.disabled = true; submit.classList.add('is-busy');
         [title, date, file].forEach(function (x) { x.disabled = true; });
         progressWrap.hidden = false;
@@ -164,13 +171,15 @@
           })
           .then(function (res) {
             state.running = false;
+            window.removeEventListener('beforeunload', warnLeave);
             App.closeDialog();
             App.toast('Rekaman berhasil diunggah dan masuk antrean.');
             App.go('meeting/' + encodeURIComponent(res.meeting.id));
           })
           .catch(function (err) {
+            if (state.cancelled || (err && err.code === 'cancelled')) return;
             state.running = false;
-            if (err && err.code === 'cancelled') return;
+            window.removeEventListener('beforeunload', warnLeave);
             submit.disabled = false; submit.classList.remove('is-busy');
             [title, date, file].forEach(function (x) { x.disabled = false; });
             progressWrap.hidden = true;
@@ -184,7 +193,8 @@
         body: form,
         actions: [cancel, submit],
         wide: true,
-        persistent: true
+        persistent: true,
+        onClose: stopUpload
       });
     };
   })();

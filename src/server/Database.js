@@ -2,13 +2,19 @@
  * Akses Google Sheets sebagai database sederhana.
  *
  * - Baris 1 setiap sheet adalah header; data dibaca menjadi objek {header: nilai}.
- * - Seluruh sheet diformat teks ("@") agar Sheets tidak mengubah tanggal/angka.
- * - Nilai yang diawali = + - @ diberi awalan apostrof agar tidak dieksekusi sebagai formula
- *   (mencegah formula injection dari input pengguna).
+ * - Setiap nilai ditulis dengan awalan apostrof sehingga Sheets selalu menyimpannya
+ *   sebagai teks apa adanya. Tanpa ini, "2026-12-07" berubah jadi tanggal, "true" jadi
+ *   boolean, dan "=..." dieksekusi sebagai formula (formula injection). Apostrof tidak
+ *   terlihat di sel dan tidak ikut terbaca oleh getValues().
  * - Penulisan dibungkus LockService agar dua request bersamaan tidak saling menimpa.
+ * - Hasil baca di-cache selama satu eksekusi (satu request) dan dibuang saat ada tulis
+ *   atau saat masuk lock, sehingga satu request tidak membaca sheet yang sama berulang kali.
  */
 var Db_ = (function () {
   var spreadsheetCache = null;
+  var rowsCache = {};
+  // Zona waktu script (Asia/Jakarta, UTC+7, tanpa DST) untuk membaca data lama bertipe tanggal.
+  var SCRIPT_TZ_OFFSET_MS = 7 * 3600000;
 
   function spreadsheet() {
     if (spreadsheetCache) return spreadsheetCache;
@@ -33,14 +39,21 @@ var Db_ = (function () {
   function toCell(value) {
     if (value === null || value === undefined) return '';
     var s = typeof value === 'string' ? value : (typeof value === 'object' ? JSON.stringify(value) : String(value));
-    // Apostrof di awal juga di-escape karena Sheets menyembunyikannya.
-    if (/^[=+\-@']/.test(s)) return "'" + s;
-    return s;
+    return s === '' ? '' : "'" + s;
   }
 
+  /**
+   * Nilai sel ke string. Data yang sudah terlanjur diubah Sheets menjadi tanggal/angka/boolean
+   * (dari versi sebelumnya) dikembalikan ke bentuk teks aslinya.
+   */
   function fromCell(value) {
     if (value === null || value === undefined) return '';
-    if (value instanceof Date) return value.toISOString();
+    if (Object.prototype.toString.call(value) === '[object Date]') {
+      if (isNaN(value.getTime())) return '';
+      var local = new Date(value.getTime() + SCRIPT_TZ_OFFSET_MS);
+      var isMidnight = local.getUTCHours() === 0 && local.getUTCMinutes() === 0 && local.getUTCSeconds() === 0 && local.getUTCMilliseconds() === 0;
+      return isMidnight ? local.toISOString().slice(0, 10) : value.toISOString();
+    }
     return String(value);
   }
 
@@ -56,6 +69,12 @@ var Db_ = (function () {
 
   /** Semua baris sebagai objek. Kolom _row menyimpan nomor baris sheet (untuk update). */
   function readAll(name) {
+    if (!rowsCache[name]) rowsCache[name] = readFromSheet(name);
+    // Salinan dangkal agar pemanggil tidak bisa mengubah isi cache.
+    return rowsCache[name].map(function (r) { return Object.assign({}, r); });
+  }
+
+  function readFromSheet(name) {
     var sh = sheet(name);
     var cols = headers(name);
     var lastRow = sh.getLastRow();
@@ -85,6 +104,7 @@ var Db_ = (function () {
   /** appendRow bersifat atomik di Sheets, jadi aman walau dipanggil tanpa lock. */
   function insert(name, obj) {
     sheet(name).appendRow(objectToRow(headers(name), obj));
+    delete rowsCache[name];
     return obj;
   }
 
@@ -96,6 +116,7 @@ var Db_ = (function () {
     var merged = {};
     cols.forEach(function (c) { merged[c] = Object.prototype.hasOwnProperty.call(patch, c) ? patch[c] : current[c]; });
     sheet(name).getRange(current._row, 1, 1, cols.length).setValues([objectToRow(cols, merged)]);
+    delete rowsCache[name];
     merged._row = current._row;
     return merged;
   }
@@ -104,6 +125,7 @@ var Db_ = (function () {
     var current = findById(name, id);
     if (!current) throw new AppError_('not_found', 'Data tidak ditemukan.');
     sheet(name).deleteRow(current._row);
+    delete rowsCache[name];
   }
 
   /** Jalankan fn di dalam script lock. Semua operasi tulis memakai ini. */
@@ -112,6 +134,8 @@ var Db_ = (function () {
     if (!lock.tryLock(20000)) {
       throw new AppError_('busy', 'Sistem sedang sibuk. Coba lagi beberapa detik lagi.');
     }
+    // Request lain mungkin sudah menulis sebelum lock didapat: baca ulang dari sheet.
+    rowsCache = {};
     try {
       return fn();
     } finally {
@@ -155,10 +179,12 @@ var Db_ = (function () {
     var defaultSheet = ss.getSheetByName('Sheet1');
     if (defaultSheet && ss.getSheets().length > 1 && defaultSheet.getLastRow() === 0) ss.deleteSheet(defaultSheet);
     spreadsheetCache = ss;
+    rowsCache = {};
     return created;
   }
 
-  function resetCache() { spreadsheetCache = null; }
+  /** Dipanggil di awal setiap request (api/doPost/doGet). */
+  function resetCache() { spreadsheetCache = null; rowsCache = {}; }
 
   return {
     readAll: readAll,

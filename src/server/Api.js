@@ -8,6 +8,7 @@
  */
 
 function doGet() {
+  Db_.resetCache();
   return HtmlService.createTemplateFromFile('client/Index')
     .evaluate()
     .setTitle(APP_NAME)
@@ -77,6 +78,7 @@ var Routes_ = {
  */
 function api(request) {
   try {
+    Db_.resetCache();
     request = request || {};
     var route = Object.prototype.hasOwnProperty.call(Routes_, request.action) ? Routes_[request.action] : null;
     if (!route) throw new AppError_('unknown_action', 'Permintaan tidak dikenal.');
@@ -108,6 +110,7 @@ function errorResponse_(e) {
 function doPost(e) {
   var result;
   try {
+    Db_.resetCache();
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     result = { ok: true, data: Worker_.handle(body) };
   } catch (err) {

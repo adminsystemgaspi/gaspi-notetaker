@@ -76,6 +76,7 @@
       var d = openDialog;
       openDialog = null;
       d.backdrop.remove();
+      if (d.onClose) d.onClose();
       document.removeEventListener('keydown', d.onKey);
       if (d.returnFocus && d.returnFocus.focus) d.returnFocus.focus();
     };
@@ -106,7 +107,7 @@
       };
       document.addEventListener('keydown', onKey);
       document.body.appendChild(backdrop);
-      openDialog = { backdrop: backdrop, onKey: onKey, returnFocus: document.activeElement };
+      openDialog = { backdrop: backdrop, onKey: onKey, returnFocus: document.activeElement, onClose: options.onClose || null };
       var first = dialog.querySelector('input, select, textarea, .dialog__actions .btn--primary, .dialog__actions .btn--danger-solid, .dialog__actions button');
       if (first) first.focus();
       return dialog;

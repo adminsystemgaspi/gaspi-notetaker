@@ -215,6 +215,15 @@ clasp deploy --description "Phase 01"
 
 Setelah mengubah kode, deployment lama **tidak** otomatis berubah. Pilih **Deploy**, lalu **Manage deployments**, edit deployment yang ada, pilih **Version: New version**, lalu **Deploy**. URL tetap sama.
 
+### Pemecahan masalah deployment
+
+| Gejala saat membuka Web app URL | Penyebab | Yang perlu dilakukan |
+|---|---|---|
+| Diarahkan ke halaman login Google | Deployment memakai akses "Anyone with Google account", "Only myself", atau akses domain | Lihat **Deploy > Manage deployments**. Aplikasi ini dirancang untuk **Anyone**. Dengan akses lain, AI Worker tidak bisa memanggil URL ini dan setiap pengguna wajib punya akun Google yang diizinkan |
+| "Sorry, unable to open the file at this time" (404) | Akun Google yang sedang login di browser tidak punya akses ke deployment, atau browser login ke beberapa akun Google sekaligus | Buka di jendela samaran (incognito), atau keluar dari akun Google lain. Bila akses deployment "Only myself", hanya pemilik project yang bisa membuka |
+| "Aplikasi belum disiapkan" | `setup` atau `createFirstSuperadmin` belum dijalankan, atau gagal | Jalankan keduanya dari editor dan periksa log eksekusi (menu **Executions**) |
+| Perubahan kode tidak muncul | Deployment masih memakai versi lama | **Manage deployments**, edit deployment yang ada, pilih **New version** |
+
 ## 7. Membuat akun Superadmin pertama
 
 1. Buka **Setelan project**, lalu **Properti skrip**, dan tambahkan:
@@ -306,7 +315,7 @@ General Sans dimuat dari Fontshare (https://www.fontshare.com/fonts/general-sans
 ## 10. Untuk developer
 
 ```bash
-npm test        # 28 tes otomatis kode server dengan tiruan Sheets, Drive, Cache, dan UrlFetch
+npm test        # 33 tes otomatis kode server dengan tiruan Sheets, Drive, Cache, dan UrlFetch
 npm run dev     # server lokal di http://localhost:8080, data di memori
 ```
 

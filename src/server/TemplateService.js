@@ -51,6 +51,11 @@ var Templates_ = (function () {
     return bytes;
   }
 
+  function nameTaken(name, exceptId) {
+    var lower = name.toLowerCase();
+    return Db_.readAll('Templates').some(function (x) { return x.id !== exceptId && x.name.toLowerCase() === lower; });
+  }
+
   function upload(actor, payload) {
     payload = payload || {};
     var name = text(payload.name, 'Nama template', true, 120);
@@ -60,8 +65,7 @@ var Templates_ = (function () {
     if (Util_.fileExtension(fileName) !== 'docx') throw new AppError_('validation_error', 'Template harus berformat .docx.');
     var bytes = decodeChecked(payload.data, Config_.UPLOAD.TEMPLATE_MAX_BYTES, 'docx');
 
-    var exists = Db_.readAll('Templates').some(function (t) { return t.name.toLowerCase() === name.toLowerCase(); });
-    if (exists) throw new AppError_('name_taken', 'Nama template sudah dipakai.');
+    if (nameTaken(name, null)) throw new AppError_('name_taken', 'Nama template sudah dipakai.');
 
     var file = Drive_.folder('TEMPLATES').createFile(Utilities.newBlob(bytes, DOCX_MIME, fileName));
     var now = Util_.nowIso();
@@ -71,7 +75,16 @@ var Templates_ = (function () {
       documentTitle: documentTitle, logoFileId: '', logoFileName: '',
       isActive: 'false', uploadedBy: actor.id, createdAt: now, updatedAt: now
     };
-    Db_.withLock(function () { Db_.insert('Templates', row); });
+    try {
+      Db_.withLock(function () {
+        // Cek ulang di dalam lock: dua unggahan bersamaan dengan nama sama tidak boleh lolos.
+        if (nameTaken(name, null)) throw new AppError_('name_taken', 'Nama template sudah dipakai.');
+        Db_.insert('Templates', row);
+      });
+    } catch (e) {
+      Drive_.trash(file.getId());
+      throw e;
+    }
     Log_.write({ action: 'template.uploaded', userId: actor.id, username: actor.username, targetType: 'template', targetId: row.id, details: { name: name, sizeBytes: bytes.length } });
     return { template: view(row, Users_.nameMap()) };
   }
@@ -84,8 +97,7 @@ var Templates_ = (function () {
     var changed = [];
     if (payload.name !== undefined) {
       patch.name = text(payload.name, 'Nama template', true, 120);
-      var clash = Db_.readAll('Templates').some(function (x) { return x.id !== t.id && x.name.toLowerCase() === patch.name.toLowerCase(); });
-      if (clash) throw new AppError_('name_taken', 'Nama template sudah dipakai.');
+      if (nameTaken(patch.name, t.id)) throw new AppError_('name_taken', 'Nama template sudah dipakai.');
       if (patch.name !== t.name) changed.push('name');
     }
     if (payload.description !== undefined) {
@@ -98,7 +110,10 @@ var Templates_ = (function () {
     }
     if (!changed.length) return { template: view(t, Users_.nameMap()) };
     patch.updatedAt = Util_.nowIso();
-    var updated = Db_.withLock(function () { return Db_.update('Templates', t.id, patch); });
+    var updated = Db_.withLock(function () {
+      if (patch.name && nameTaken(patch.name, t.id)) throw new AppError_('name_taken', 'Nama template sudah dipakai.');
+      return Db_.update('Templates', t.id, patch);
+    });
     Log_.write({ action: 'template.updated', userId: actor.id, username: actor.username, targetType: 'template', targetId: t.id, details: { fields: changed } });
     return { template: view(updated, Users_.nameMap()) };
   }

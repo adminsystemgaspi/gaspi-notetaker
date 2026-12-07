@@ -171,6 +171,7 @@ var Setup_ = (function () {
       var policy = Password_.policyError(password, username);
       if (policy) return { ok: false, message: 'Kata sandi belum memenuhi aturan: ' + policy };
 
+      var passwordHash = Password_.hash(password); // di luar lock: hashing sengaja lambat
       var created = Db_.withLock(function () {
         var users = Db_.readAll('Users');
         if (users.some(function (u) { return u.role === Config_.ROLES.SUPERADMIN; })) return null;
@@ -178,7 +179,7 @@ var Setup_ = (function () {
         if (users.some(function (u) { return u.username === username; })) throw new AppError_('username_taken', 'Username sudah dipakai.');
         var now = Util_.nowIso();
         return Db_.insert('Users', {
-          id: Util_.uuid(), username: username, passwordHash: Password_.hash(password),
+          id: Util_.uuid(), username: username, passwordHash: passwordHash,
           fullName: Util_.trimString(fullName, 100), jobTitle: 'Superadmin', role: Config_.ROLES.SUPERADMIN,
           status: Config_.USER_STATUS.ACTIVE, mustChangePassword: 'false', sessionVersion: '1',
           lastLoginAt: '', createdAt: now, createdBy: 'setup', updatedAt: now
@@ -205,10 +206,11 @@ var Setup_ = (function () {
       if (policy) return { ok: false, message: 'Kata sandi belum memenuhi aturan: ' + policy };
       var user = Db_.findWhere('Users', function (u) { return u.username === username; })[0];
       if (!user) return { ok: false, message: 'Username tidak ditemukan.' };
+      var passwordHash = Password_.hash(password); // di luar lock: hashing sengaja lambat
       Db_.withLock(function () {
         Db_.update('Users', user.id, {
-          passwordHash: Password_.hash(password), mustChangePassword: 'false', status: Config_.USER_STATUS.ACTIVE,
-          sessionVersion: String(Util_.toInt(user.sessionVersion, 1) + 1), updatedAt: Util_.nowIso()
+          passwordHash: passwordHash, mustChangePassword: 'false', status: Config_.USER_STATUS.ACTIVE,
+          sessionVersion: String(Util_.toInt(Db_.findById('Users', user.id).sessionVersion, 1) + 1), updatedAt: Util_.nowIso()
         });
       });
       Log_.write({ action: 'system.password_reset', username: 'setup', targetType: 'user', targetId: user.id, details: { targetUsername: username } });

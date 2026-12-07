@@ -459,3 +459,74 @@ test('kode server tidak bergantung pada urutan file', () => {
   const m = bootApp({ reverseOrder: true });
   assert.equal(m.call('dashboard.get', {}, m.adminToken).ok, true);
 });
+
+test('data tetap utuh di baris yang tidak berformat teks (Sheets mengubah tanggal/angka/boolean)', () => {
+  const m = bootApp();
+  // Simulasikan baris di luar area yang sudah diformat "@" oleh setup (mis. setelah baris ke-1000).
+  for (const name of ['Users', 'Meetings', 'ProcessingQueue', 'SystemSettings', 'Templates']) m.sheet(name).textUntilRow = 1;
+  const user = createActiveUser(m, 'santi');
+  const { meeting } = uploadMeeting(m, user.token, 'Rapat Tanggal');
+  const detail = m.call('meetings.get', { id: meeting.id }, user.token).data;
+  assert.equal(detail.meetingDate, '2026-12-07');
+  assert.equal(detail.recordingSizeBytes, 600 * 1024);
+  const me = m.call('auth.me', {}, user.token).data.user;
+  assert.equal(me.mustChangePassword, false);
+  assert.match(me.createdAt, /^\d{4}-\d{2}-\d{2}T/);
+  // Setelah login ulang dan ganti status, sesi tetap valid (sessionVersion tetap cocok).
+  assert.equal(m.call('dashboard.get', {}, user.token).ok, true);
+  assert.equal(m.call('settings.update', { key: 'max_upload_mb', value: '300' }, m.adminToken).ok, true);
+  assert.equal(m.call('dashboard.get', {}, m.adminToken).data.maxUploadMb, 300);
+});
+
+test('satu request tidak membaca sheet yang sama berulang kali', () => {
+  const m = bootApp();
+  const user = createActiveUser(m, 'tono');
+  uploadMeeting(m, user.token, 'Rapat Cache', 1024);
+  for (const k of Object.keys(m.state.reads)) delete m.state.reads[k];
+  assert.equal(m.call('dashboard.get', {}, m.adminToken).ok, true);
+  for (const [sheet, n] of Object.entries(m.state.reads)) assert.equal(n, 1, sheet + ' dibaca ' + n + ' kali');
+});
+
+test('perubahan dari request lain langsung terbaca di request berikutnya', () => {
+  const m = bootApp();
+  const user = createActiveUser(m, 'umar');
+  assert.equal(m.call('dashboard.get', {}, user.token).ok, true);
+  // Simulasi request lain (mis. Superadmin) menonaktifkan akun secara langsung di sheet.
+  const row = m.sheet('Users').rows.findIndex((r) => r[1] === 'umar');
+  m.sheet('Users').rows[row][6] = 'inactive';
+  assert.equal(m.call('dashboard.get', {}, user.token).error.code, 'unauthenticated');
+});
+
+test('data lama yang sudah terlanjur diubah Sheets menjadi tanggal/boolean/angka tetap terbaca benar', () => {
+  const m = bootApp();
+  const user = createActiveUser(m, 'vina');
+  const { meeting } = uploadMeeting(m, user.token, 'Rapat Lama', 1024);
+  const sh = m.sheet('Meetings');
+  const cols = m.gas.Config_.SHEETS.Meetings;
+  const r = sh.rows.findIndex((x) => x[0] === meeting.id);
+  sh.rows[r][cols.indexOf('meetingDate')] = new m.gas.Date('2026-11-30T00:00:00+07:00');
+  sh.rows[r][cols.indexOf('recordingSizeBytes')] = 1024;
+  const d = m.call('meetings.get', { id: meeting.id }, user.token).data;
+  assert.equal(d.meetingDate, '2026-11-30');
+  assert.equal(d.recordingSizeBytes, 1024);
+  const users = m.sheet('Users');
+  const ur = users.rows.findIndex((x) => x[1] === 'vina');
+  users.rows[ur][m.gas.Config_.SHEETS.Users.indexOf('mustChangePassword')] = false;
+  users.rows[ur][m.gas.Config_.SHEETS.Users.indexOf('sessionVersion')] = 2;
+  assert.equal(m.call('dashboard.get', {}, user.token).ok, true);
+});
+
+test('hashing kata sandi tidak pernah berjalan saat script lock dipegang', () => {
+  const m = bootApp();
+  const original = m.gas.Password_.hash;
+  let insideLock = 0;
+  m.gas.Password_.hash = function (...a) { if (m.state.lock.held) insideLock++; return original.apply(this, a); };
+  const user = createActiveUser(m, 'wawan');
+  m.call('users.resetPassword', { id: user.id }, m.adminToken);
+  m.state.properties.RESET_PASSWORD_USERNAME = 'wawan';
+  m.state.properties.RESET_PASSWORD_NEW_PASSWORD = 'PulihkanAkun2026';
+  assert.equal(m.gas.resetPasswordFromProperties().ok, true);
+  assert.equal(m.state.properties.RESET_PASSWORD_NEW_PASSWORD, undefined);
+  assert.equal(m.call('auth.login', { username: 'wawan', password: 'PulihkanAkun2026' }).ok, true);
+  assert.equal(insideLock, 0);
+});
