@@ -51,7 +51,7 @@
           .catch(function (err) {
             App.formError(errorBox, err);
             pw.input.value = '';
-            pw.input.focus();
+            App.focus(pw.input);
           });
       });
       root.appendChild(el('div', { class: 'auth' }, [
@@ -62,7 +62,7 @@
           form
         ]))
       ]));
-      username.focus();
+      App.focus(username);
     };
 
     /** Form ganti kata sandi. Dipakai di halaman wajib ganti dan di Profil. */

@@ -310,13 +310,13 @@ test('AI Worker: API key wajib, heartbeat mengubah status, alur antrean sampai s
   const { meeting, bytes } = uploadMeeting(m, user.token, 'Rapat Nina', 300 * 1024);
   const key = m.state.properties.WORKER_API_KEY;
 
-  assert.equal(m.call('dashboard.get', {}, user.token).data.worker.state, 'never');
+  assert.equal(m.gas.Worker_.status().state, 'never');
   assert.equal(m.workerPost({ apiKey: 'salah', action: 'heartbeat', workerId: 'pc1' }).error.code, 'unauthorized');
-  assert.equal(m.call('dashboard.get', {}, user.token).data.worker.state, 'never', 'request gagal tidak boleh dihitung heartbeat');
+  assert.equal(m.gas.Worker_.status().state, 'never', 'request gagal tidak boleh dihitung heartbeat');
   assert.equal(m.workerPost({ apiKey: key, action: 'heartbeat', workerId: 'pc1', version: '0.1' }).ok, true);
-  assert.equal(m.call('dashboard.get', {}, user.token).data.worker.state, 'online');
+  assert.equal(m.gas.Worker_.status().state, 'online');
   m.clock.offsetMs += 6 * 60000;
-  assert.equal(m.call('dashboard.get', {}, user.token).data.worker.state, 'offline');
+  assert.equal(m.gas.Worker_.status().state, 'offline');
 
   const claim = m.workerPost({ apiKey: key, action: 'claim', workerId: 'pc1' });
   assert.equal(claim.data.job.meetingId, meeting.id);
@@ -529,4 +529,34 @@ test('hashing kata sandi tidak pernah berjalan saat script lock dipegang', () =>
   assert.equal(m.state.properties.RESET_PASSWORD_NEW_PASSWORD, undefined);
   assert.equal(m.call('auth.login', { username: 'wawan', password: 'PulihkanAkun2026' }).ok, true);
   assert.equal(insideLock, 0);
+});
+
+test('doPost: API aplikasi lewat HTTP (untuk GitHub Pages) dan AI Worker dipisah berdasarkan isi body', () => {
+  const m = bootApp();
+  const post = (body) => JSON.parse(m.gas.doPost({ postData: { contents: JSON.stringify(body) } }).getContent());
+  const login = post({ action: 'auth.login', payload: { username: 'admin', password: ADMIN_PASSWORD } });
+  assert.equal(login.ok, true);
+  assert.equal(post({ action: 'dashboard.get', token: login.data.token }).ok, true);
+  assert.equal(post({ action: 'users.list' }).error.code, 'unauthenticated');
+  assert.equal(post({ apiKey: m.state.properties.WORKER_API_KEY, action: 'heartbeat', workerId: 'pc1' }).ok, true);
+  assert.equal(post({ apiKey: 'salah', action: 'heartbeat', workerId: 'pc1' }).error.code, 'unauthorized');
+});
+
+test('build GitHub Pages: tanpa scriptlet Apps Script, CSP membatasi koneksi ke API, tanpa secret', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { build } = require('../tools/build-web');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-'));
+  build('https://script.google.com/macros/s/ABC/exec', dir);
+  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  assert.ok(!html.includes('<?'));
+  assert.match(html, /connect-src https:\/\/script\.google\.com https:\/\/script\.googleusercontent\.com/);
+  assert.ok(html.includes('<script src="config.js"></script>'));
+  assert.ok(html.includes('id="preloader"'));
+  assert.equal(fs.readFileSync(path.join(dir, 'config.js'), 'utf8'), 'window.GASPI_CONFIG = {"apiUrl":"https://script.google.com/macros/s/ABC/exec"};\n');
+  assert.ok(!/AIza[0-9A-Za-z_-]{20,}/.test(html), 'tidak ada nilai API key Google di frontend');
+  assert.ok(!/apiKey/.test(html), 'frontend tidak pernah mengirim apiKey worker');
+  assert.throws(() => build('http://contoh.com/exec', dir), /https/);
+  assert.throws(() => build('', dir), /GASPI_API_URL/);
 });

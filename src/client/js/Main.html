@@ -35,7 +35,7 @@
       // Akun berikutnya yang masuk mulai dari dashboard, bukan halaman terakhir akun ini.
       App.replaceRoute('dashboard');
       // Token dikirim langsung karena App.session sudah dikosongkan lebih dulu.
-      if (token) google.script.run.withFailureHandler(function () {}).api({ action: 'auth.logout', token: token, payload: {} });
+      if (token) App.apiFireAndForget({ action: 'auth.logout', token: token, payload: {} });
       App.pages.login('Anda sudah keluar.');
     };
 

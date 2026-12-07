@@ -19,3 +19,6 @@ Thumbs.db
 # Hasil uji lokal
 tmp/
 test-results/
+
+# Hasil build frontend GitHub Pages (dibangun ulang oleh workflow)
+web/

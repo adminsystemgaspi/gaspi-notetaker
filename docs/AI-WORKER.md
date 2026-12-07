@@ -1,4 +1,6 @@
-# Komunikasi Apps Script dan AI Worker
+# Komunikasi Apps Script dan AI Worker (opsional)
+
+> Sejak pemrosesan otomatis dengan Gemini API (lihat README bagian 7a), AI Worker **tidak wajib**. Dokumen ini tetap berlaku bila suatu saat rekaman ingin diproses di komputer kantor, misalnya untuk rapat rahasia. Pemroses bawaan dan AI Worker aman berjalan bersamaan: setiap antrean hanya bisa diklaim satu pihak.
 
 AI Worker adalah program Python yang nantinya berjalan di komputer kantor (WhisperX, Pyannote, Ollama). Pada Phase 01 worker **belum dibuat**. Yang sudah tersedia adalah sisi Apps Script: antrean, endpoint HTTP, dan status heartbeat.
 

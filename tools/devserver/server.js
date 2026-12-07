@@ -9,6 +9,9 @@
  * Tidak dipakai di production dan tidak ikut di-push ke Apps Script.
  */
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { build } = require('../build-web');
 const crypto = require('crypto');
 const { createMock } = require('../../tests/helpers/gas-mock');
 
@@ -25,6 +28,15 @@ const boot = m.gas.createFirstSuperadmin();
 if (!boot.ok) {
   console.error('Gagal membuat Superadmin lokal: ' + boot.message);
   process.exit(1);
+}
+
+// Mode AI tiruan: Gemini API diganti tiruan di memori, trigger diganti interval.
+// Matikan dengan DEV_AI=0 untuk melihat tampilan "belum aktif".
+if (process.env.DEV_AI !== '0') {
+  m.state.properties.GEMINI_API_KEY = m.state.gemini.validKey = 'kunci-lokal-tiruan';
+  m.state.gemini.audioSeconds = Number(process.env.DEV_AUDIO_SECONDS || 1500);
+  m.gas.installAutoProcessing();
+  setInterval(() => { try { m.gas.processQueue(); } catch (e) { console.error(e); } }, Number(process.env.DEV_PROCESS_MS || 3000));
 }
 
 const SHIM = `<script>
@@ -76,10 +88,13 @@ http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(m.gas.api(body)));
     }
-    if (req.method === 'POST' && req.url === '/exec') {
-      // Sama dengan doPost di Web App: untuk mencoba AI Worker secara lokal.
+    if (req.url === '/exec') {
+      // Meniru doPost Web App: API aplikasi (frontend GitHub Pages) dan AI Worker.
+      // Seperti Apps Script, tidak ada jawaban untuk preflight OPTIONS; frontend harus memakai
+      // permintaan "simple" (POST text/plain). Respons boleh dibaca dari origin mana pun.
+      if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
       const out = m.gas.doPost({ postData: { contents: await readBody(req) } });
-      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
       return res.end(out.getContent());
     }
     res.writeHead(404); res.end('Not found');
@@ -88,6 +103,16 @@ http.createServer(async (req, res) => {
     res.writeHead(500); res.end('Internal error');
   }
 }).listen(PORT, () => {
+  // Frontend versi GitHub Pages di port lain (origin berbeda), memanggil API lewat fetch ke /exec.
+  const WEB_PORT = PORT + 1;
+  const webDir = path.join(__dirname, '..', '..', 'tmp', 'web-dev');
+  build('http://localhost:' + PORT + '/exec', webDir);
+  http.createServer((req, res) => {
+    const file = path.join(webDir, req.url === '/' ? 'index.html' : req.url.split('?')[0].replace(/^\/+/, ''));
+    if (!file.startsWith(webDir) || !fs.existsSync(file)) { res.writeHead(404); return res.end('Not found'); }
+    res.writeHead(200, { 'Content-Type': file.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
+    res.end(fs.readFileSync(file));
+  }).listen(WEB_PORT, () => console.log(`Frontend versi GitHub Pages: http://localhost:${WEB_PORT}`));
   console.log(`Gaspi dev server: http://localhost:${PORT}`);
   console.log(`Masuk dengan username "admin" dan kata sandi: ${adminPassword}`);
   console.log(`WORKER_API_KEY lokal: ${m.state.properties.WORKER_API_KEY}`);

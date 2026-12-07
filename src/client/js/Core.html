@@ -16,21 +16,40 @@
     limits: {}
   };
 
+  var NETWORK_ERROR = { code: 'network_error', message: 'Tidak dapat terhubung ke server. Periksa koneksi internet lalu coba lagi.' };
+
+  /**
+   * Transport ke backend:
+   * - Di dalam Web App Apps Script: google.script.run.
+   * - Di luar Apps Script (GitHub Pages, server lokal): fetch POST ke URL API dari
+   *   window.GASPI_CONFIG.apiUrl. Content-Type text/plain agar tidak memicu preflight CORS,
+   *   karena Apps Script tidak menjawab permintaan OPTIONS.
+   */
+  function send(request) {
+    if (window.google && google.script && google.script.run) {
+      return new Promise(function (resolve, reject) {
+        google.script.run.withSuccessHandler(resolve).withFailureHandler(function () { reject(NETWORK_ERROR); }).api(request);
+      });
+    }
+    var url = window.GASPI_CONFIG && window.GASPI_CONFIG.apiUrl;
+    if (!url) return Promise.reject({ code: 'not_configured', message: 'Alamat server belum diatur di config.js.' });
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(request), redirect: 'follow', credentials: 'omit' })
+      .then(function (r) { if (!r.ok) throw NETWORK_ERROR; return r.json(); }, function () { throw NETWORK_ERROR; });
+  }
+
   /** Panggil server: App.api('meetings.list', {...}) -> Promise data, atau reject {code, message}. */
   App.api = function (action, payload) {
-    return new Promise(function (resolve, reject) {
-      google.script.run
-        .withSuccessHandler(function (res) {
-          if (res && res.ok) return resolve(res.data);
-          var error = (res && res.error) || { code: 'internal_error', message: 'Terjadi kesalahan pada server.' };
-          if (error.code === 'unauthenticated' && action !== 'auth.login') App.onSessionLost(error.message);
-          reject(error);
-        })
-        .withFailureHandler(function () {
-          reject({ code: 'network_error', message: 'Tidak dapat terhubung ke server. Periksa koneksi internet lalu coba lagi.' });
-        })
-        .api({ action: action, token: App.session.token, payload: payload || {} });
+    return send({ action: action, token: App.session.token, payload: payload || {} }).then(function (res) {
+      if (res && res.ok) return res.data;
+      var error = (res && res.error) || { code: 'internal_error', message: 'Terjadi kesalahan pada server.' };
+      if (error.code === 'unauthenticated' && action !== 'auth.login') App.onSessionLost(error.message);
+      throw error;
     });
+  };
+
+  /** Kirim tanpa menunggu hasil (dipakai saat keluar). */
+  App.apiFireAndForget = function (request) {
+    send(request).catch(function () {});
   };
 
   App.isSuperadmin = function () {
@@ -59,6 +78,16 @@
       node.appendChild(typeof child === 'string' || typeof child === 'number' ? document.createTextNode(String(child)) : child);
     });
     return node;
+  };
+
+  /**
+   * Fokus elemen hanya bila browser mengizinkan. Di dalam iframe Apps Script, fokus tanpa
+   * interaksi pengguna diblokir dan memunculkan error di console.
+   */
+  App.focus = function (node) {
+    if (!node || !node.focus) return;
+    var allowed = window.self === window.top || !navigator.userActivation || navigator.userActivation.isActive;
+    if (allowed) { try { node.focus(); } catch (e) { /* abaikan */ } }
   };
 
   App.clear = function (node) { while (node.firstChild) node.removeChild(node.firstChild); return node; };
@@ -100,15 +129,17 @@
 
   /** Label status meeting dalam bahasa Indonesia + kelas warna titik. */
   App.meetingStatus = {
-    queued: ['Dalam antrean', 'warn'],
-    preprocessing: ['Menyiapkan audio', 'progress'],
-    transcribing: ['Membuat transkrip', 'progress'],
-    diarizing: ['Mengenali pembicara', 'progress'],
-    summarizing: ['Menyusun ringkasan', 'progress'],
-    awaiting_review: ['Menunggu review', 'warn'],
-    generating_document: ['Membuat dokumen', 'progress'],
+    queued: ['Menunggu', 'warn'],
+    processing: ['Sedang diproses', 'progress'],
     completed: ['Selesai', 'ok'],
-    failed: ['Gagal', 'danger']
+    failed: ['Gagal', 'danger'],
+    // Status lama dari AI Worker tetap ditampilkan sebagai "Sedang diproses".
+    preprocessing: ['Sedang diproses', 'progress'],
+    transcribing: ['Sedang diproses', 'progress'],
+    diarizing: ['Sedang diproses', 'progress'],
+    summarizing: ['Sedang diproses', 'progress'],
+    generating_document: ['Sedang diproses', 'progress'],
+    awaiting_review: ['Sedang diproses', 'progress']
   };
 
   App.statusEl = function (status) {

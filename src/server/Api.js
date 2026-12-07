@@ -26,7 +26,7 @@ var Dashboard_ = {
     return {
       stats: { total: stats.total, completed: stats.completed, inProgress: stats.inProgress, failed: stats.failed },
       recent: stats.recent,
-      worker: Worker_.status(),
+      processing: Processor_.status(),
       retentionDays: Settings_.getNumber('recording_retention_days', 30),
       maxUploadMb: Settings_.getNumber('max_upload_mb', 500)
     };
@@ -54,6 +54,9 @@ var Routes_ = {
   'meetings.uploadChunk': { access: 'user', run: function (ctx, p) { return Meetings_.uploadChunk(ctx.user, p); } },
   'meetings.cancelUpload': { access: 'user', run: function (ctx, p) { return Meetings_.cancelUpload(ctx.user, p); } },
   'meetings.download': { access: 'user', run: function (ctx, p) { return Meetings_.download(ctx.user, p); } },
+  'meetings.result': { access: 'user', run: function (ctx, p) { return Results_.get(ctx.user, p && p.id); } },
+  'meetings.saveResult': { access: 'user', run: function (ctx, p) { return Results_.update(ctx.user, p); } },
+  'meetings.retry': { access: 'user', run: function (ctx, p) { return Processor_.retry(ctx.user, p && p.id); } },
 
   'users.list': { access: 'superadmin', run: function () { return Users_.list(); } },
   'users.create': { access: 'superadmin', run: function (ctx, p) { return Users_.create(ctx.user, p); } },
@@ -106,12 +109,20 @@ function errorResponse_(e) {
   return { ok: false, error: { code: 'internal_error', message: 'Terjadi kesalahan pada server. Coba lagi beberapa saat lagi.' } };
 }
 
-/** Endpoint AI Worker. Respons selalu HTTP 200 (batasan Apps Script); cek field "ok". */
+/**
+ * Endpoint HTTP POST. Respons selalu HTTP 200 (batasan Apps Script); cek field "ok".
+ * - Body dengan "apiKey": AI Worker opsional (lihat docs/AI-WORKER.md).
+ * - Body dengan "action": API aplikasi yang sama dengan google.script.run, dipakai
+ *   frontend yang di-hosting di luar Apps Script (GitHub Pages). Lihat docs/GITHUB-PAGES.md.
+ */
 function doPost(e) {
   var result;
   try {
     Db_.resetCache();
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    if (body && typeof body === 'object' && !body.apiKey && typeof body.action === 'string') {
+      return ContentService.createTextOutput(JSON.stringify(api(body))).setMimeType(ContentService.MimeType.JSON);
+    }
     result = { ok: true, data: Worker_.handle(body) };
   } catch (err) {
     result = err instanceof SyntaxError

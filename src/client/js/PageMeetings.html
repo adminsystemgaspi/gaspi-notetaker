@@ -91,37 +91,162 @@
       ]));
     }
 
-    var QUEUE_LABEL = { pending: 'Menunggu AI Worker', claimed: 'Sedang dikerjakan AI Worker', done: 'Selesai diproses', failed: 'Gagal diproses' };
+    // ---------- Detail meeting: Upload -> Menunggu -> Sedang diproses -> Selesai -> Unduh DOCX ----------
+
+    var STEP_INDEX = { queued: 1, processing: 2, completed: 3, failed: 2 };
+    var POLL_MS = 15000;
+
+    function steps(status) {
+      var current = STEP_INDEX[status] !== undefined ? STEP_INDEX[status] : 2;
+      var labels = ['Diunggah', 'Menunggu', 'Sedang diproses', 'Selesai'];
+      return el('ol', { class: 'steps', 'aria-label': 'Tahapan proses' }, labels.map(function (label, i) {
+        var state = i < current || (status === 'completed' && i === current) ? 'done' : i === current ? (status === 'failed' ? 'failed' : 'current') : 'todo';
+        return el('li', { class: 'steps__item steps__item--' + state, 'aria-current': state === 'current' ? 'step' : null }, label);
+      }));
+    }
+
+    function listToText(list) { return (list || []).join('\n'); }
+    function textToList(text) { return String(text || '').split('\n').map(function (s) { return s.trim(); }).filter(Boolean); }
+
+    function actionTable(items) {
+      var tbody = el('tbody');
+      function addRow(a) {
+        a = a || { tugas: '', pic: '', deadline: '' };
+        var remove = el('button', { class: 'btn btn--ghost btn--sm', type: 'button', 'aria-label': 'Hapus baris' }, 'Hapus');
+        var tr = el('tr', {}, [
+          el('td', {}, el('input', { class: 'input', 'aria-label': 'Tugas', value: a.tugas, maxlength: 1000, 'data-k': 'tugas' })),
+          el('td', {}, el('input', { class: 'input', 'aria-label': 'PIC', value: a.pic, maxlength: 200, placeholder: 'Perlu dikonfirmasi', 'data-k': 'pic' })),
+          el('td', {}, el('input', { class: 'input', 'aria-label': 'Deadline', value: a.deadline, maxlength: 100, placeholder: 'Perlu dikonfirmasi', 'data-k': 'deadline' })),
+          el('td', { class: 'right' }, remove)
+        ]);
+        remove.addEventListener('click', function () { tr.remove(); });
+        tbody.appendChild(tr);
+      }
+      (items.length ? items : []).forEach(addRow);
+      var add = el('button', { class: 'btn btn--sm', type: 'button' }, 'Tambah action item');
+      add.addEventListener('click', function () { addRow(); });
+      var wrap = el('div', {}, [
+        el('div', { class: 'table-wrap' }, el('table', { class: 'table table--edit' }, [
+          el('thead', {}, el('tr', {}, ['Tugas', 'PIC', 'Deadline', ''].map(function (h) { return el('th', { scope: 'col' }, h); }))),
+          tbody
+        ])),
+        el('div', { style: 'margin-top:12px' }, add)
+      ]);
+      wrap.read = function () {
+        return Array.prototype.map.call(tbody.querySelectorAll('tr'), function (tr) {
+          var o = {};
+          tr.querySelectorAll('input').forEach(function (i) { o[i.getAttribute('data-k')] = i.value; });
+          return o;
+        });
+      };
+      return wrap;
+    }
+
+    function resultEditor(container, m, data) {
+      var r = data.result;
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var fields = {
+        ringkasan: el('textarea', { class: 'textarea', id: 'r-ringkasan', rows: 6 }, r.ringkasan),
+        peserta: el('textarea', { class: 'textarea', id: 'r-peserta', rows: 3 }, listToText(r.peserta)),
+        poinPenting: el('textarea', { class: 'textarea', id: 'r-poin', rows: 5 }, listToText(r.poinPenting)),
+        keputusan: el('textarea', { class: 'textarea', id: 'r-keputusan', rows: 4 }, listToText(r.keputusan)),
+        perluKonfirmasi: el('textarea', { class: 'textarea', id: 'r-konfirmasi', rows: 3 }, listToText(r.perluKonfirmasi))
+      };
+      var actions = actionTable(r.actionItems || []);
+      var save = el('button', { class: 'btn', type: 'submit' }, 'Simpan perubahan');
+      var form = el('form', { class: 'result', novalidate: true }, [
+        el('div', { class: 'section-head' }, [el('h2', {}, 'Hasil meeting'), el('span', { class: 'muted' },
+          data.resultSource === 'edited' ? 'Diedit ' + App.fmt.relative(data.resultUpdatedAt) : 'Dibuat otomatis. Periksa sebelum dibagikan.')]),
+        errorBox,
+        App.field('Ringkasan', fields.ringkasan),
+        App.field('Peserta', fields.peserta, 'Satu nama per baris. Hanya nama yang disebut di rekaman.'),
+        App.field('Poin penting', fields.poinPenting, 'Satu poin per baris.'),
+        App.field('Keputusan', fields.keputusan, 'Satu keputusan per baris.'),
+        el('div', { class: 'field' }, [el('label', {}, 'Action items'), actions,
+          el('span', { class: 'hint' }, 'PIC dan deadline yang kosong tertulis "Perlu dikonfirmasi" di dokumen.')]),
+        App.field('Perlu dikonfirmasi', fields.perluKonfirmasi, 'Hal yang belum jelas dari rekaman.'),
+        el('div', { class: 'actions' }, [save])
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        App.formError(errorBox, null);
+        var payload = {
+          ringkasan: fields.ringkasan.value,
+          peserta: textToList(fields.peserta.value),
+          poinPenting: textToList(fields.poinPenting.value),
+          keputusan: textToList(fields.keputusan.value),
+          perluKonfirmasi: textToList(fields.perluKonfirmasi.value),
+          actionItems: actions.read()
+        };
+        App.busy(save, App.api('meetings.saveResult', { meetingId: m.id, result: payload }))
+          .then(function () { App.toast('Perubahan disimpan. Dokumen MoM sudah diperbarui.'); })
+          .catch(function (err) { App.formError(errorBox, err); });
+      });
+      container.appendChild(form);
+    }
+
+    function transcriptBlock(text) {
+      if (!text) return null;
+      return el('details', { class: 'transcript section' }, [
+        el('summary', {}, 'Transkrip lengkap'),
+        el('pre', { class: 'transcript__text' }, text)
+      ]);
+    }
 
     App.pages.meeting = function (container, ctx) {
-      return App.api('meetings.get', { id: ctx.param }).then(function (m) {
-        if (ctx.stale()) return;
-        App.clear(container);
-        container.appendChild(el('a', { href: '#/meetings', class: 'btn btn--ghost btn--sm', style: 'margin-left:-12px;margin-bottom:16px', html: App.icon('back') + '<span>Riwayat meeting</span>' }));
-        container.appendChild(el('div', { class: 'page-head' }, [
-          el('div', {}, [el('h1', {}, m.title), el('p', {}, [App.statusEl(m.status)])]),
-          el('div', { class: 'actions' }, [fileCell(m, 'transcript', m.hasTranscript), fileCell(m, 'mom', m.hasMom)])
-        ]));
+      function render() {
+        return App.api('meetings.result', { id: ctx.param }).then(function (data) {
+          if (ctx.stale()) return;
+          var m = data.meeting;
+          App.clear(container);
+          container.appendChild(el('a', { href: '#/meetings', class: 'btn btn--ghost btn--sm', style: 'margin-left:-12px;margin-bottom:16px', html: App.icon('back') + '<span>Riwayat meeting</span>' }));
 
-        if (m.status === 'failed' && m.errorMessage) {
-          container.appendChild(el('div', { class: 'form-error', role: 'alert' }, 'Proses gagal: ' + m.errorMessage));
-        }
+          var headActions = el('div', { class: 'actions' });
+          if (m.hasMom && m.status === 'completed') {
+            var dl = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('download') + '<span>Unduh DOCX</span>' });
+            dl.addEventListener('click', function () {
+              App.busy(dl, App.api('meetings.download', { meetingId: m.id, kind: 'mom' })).then(App.downloadBase64).catch(function (err) { App.toast(err.message, 'error'); });
+            });
+            headActions.appendChild(dl);
+          }
+          if (m.status === 'failed') {
+            var retry = el('button', { class: 'btn btn--primary', type: 'button' }, 'Coba lagi');
+            retry.addEventListener('click', function () {
+              App.busy(retry, App.api('meetings.retry', { id: m.id })).then(function () { App.toast('Rekaman masuk antrean lagi.'); render(); })
+                .catch(function (err) { App.toast(err.message, 'error'); });
+            });
+            headActions.appendChild(retry);
+          }
+          container.appendChild(el('div', { class: 'page-head' }, [
+            el('div', {}, [el('h1', {}, m.title), el('p', {}, App.fmt.date(m.meetingDate) + ', diunggah oleh ' + m.ownerName)]),
+            headActions
+          ]));
+          container.appendChild(steps(m.status));
 
-        var rows = [
-          ['Meeting ID', m.id],
-          ['Tanggal meeting', App.fmt.date(m.meetingDate)],
-          ['Waktu unggah', App.fmt.dateTime(m.uploadedAt)],
-          ['Pengunggah', m.ownerName],
-          ['File rekaman', m.recordingFileName + ' (' + App.fmt.bytes(m.recordingSizeBytes) + ')'],
-          ['Antrean', m.queue ? QUEUE_LABEL[m.queue.status] || m.queue.status : 'Tidak ada'],
-          ['Pembaruan terakhir', App.fmt.dateTime(m.updatedAt)]
-        ];
-        var dl = el('dl', { class: 'dl' });
-        rows.forEach(function (r) { dl.appendChild(el('dt', {}, r[0])); dl.appendChild(el('dd', {}, r[1] || '-')); });
-        container.appendChild(el('section', {}, dl));
-        container.appendChild(el('p', { class: 'muted section', style: 'max-width:60ch' },
-          'Transkrip dan dokumen MoM muncul di halaman ini setelah AI Worker selesai memproses rekaman. Review dan edit MoM tersedia pada tahap berikutnya.'));
-      });
+          if (m.status === 'queued' || m.status === 'processing' || App.meetingStatus[m.status] && App.meetingStatus[m.status][1] === 'progress') {
+            container.appendChild(el('div', { class: 'progress-panel' }, [
+              el('p', {}, m.progressText || (m.status === 'queued' ? 'Menunggu giliran diproses.' : 'Sedang diproses.')),
+              el('div', { class: 'progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(m.progressPercent || 0) },
+                el('div', { class: 'progress__bar', style: 'width:' + Math.max(3, m.progressPercent || 0) + '%' })),
+              el('p', { class: 'muted' }, 'Halaman ini memperbarui diri sendiri. Anda boleh menutupnya, proses tetap berjalan.')
+            ]));
+            setTimeout(function () { if (!ctx.stale() && !document.querySelector('.dialog-backdrop')) render().catch(function () {}); }, POLL_MS);
+          }
+          if (m.status === 'failed') {
+            container.appendChild(el('div', { class: 'form-error', role: 'alert' }, 'Proses gagal: ' + (m.errorMessage || 'alasan tidak diketahui.')));
+          }
+
+          if (data.result) resultEditor(container, m, data);
+          var tb = transcriptBlock(data.transcript);
+          if (tb) container.appendChild(tb);
+
+          var dlist = el('dl', { class: 'dl section' });
+          [['Meeting ID', m.id], ['File rekaman', m.recordingFileName + ' (' + App.fmt.bytes(m.recordingSizeBytes) + ')'], ['Waktu unggah', App.fmt.dateTime(m.uploadedAt)], ['Pembaruan terakhir', App.fmt.dateTime(m.updatedAt)]]
+            .forEach(function (r) { dlist.appendChild(el('dt', {}, r[0])); dlist.appendChild(el('dd', {}, r[1] || '-')); });
+          container.appendChild(dlist);
+        });
+      }
+      return render();
     };
   })();
 </script>

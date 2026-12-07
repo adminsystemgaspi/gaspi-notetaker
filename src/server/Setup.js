@@ -30,6 +30,39 @@ function resetPasswordFromProperties() {
   return { ok: result.ok, message: result.message };
 }
 
+/**
+ * 3. Aktifkan pemrosesan otomatis: pasang trigger berkala yang memeriksa antrean.
+ * Wajib dijalankan sekali dari editor setelah GEMINI_API_KEY diisi di Script Properties.
+ */
+function installAutoProcessing() {
+  if (!Ai_.isConfigured()) {
+    var msg = 'Isi Script Property GEMINI_API_KEY terlebih dahulu.';
+    console.log(msg);
+    return { ok: false, message: msg };
+  }
+  var id = Processor_.installRecurring();
+  var message = 'Pemrosesan otomatis aktif. Antrean diperiksa setiap ' + Config_.PROCESSING.RECURRING_MINUTES + ' menit (trigger ' + id + ').';
+  console.log(message);
+  return { ok: true, message: message };
+}
+
+/** Cek API key Gemini dan model yang dipakai, tanpa memproses rekaman. */
+function checkAiConnection() {
+  try {
+    var models = Ai_.listModels();
+    var current = Ai_.model();
+    var ok = models.indexOf(current) !== -1;
+    var message = ok
+      ? 'API key valid. Model "' + current + '" tersedia.'
+      : 'API key valid, tetapi model "' + current + '" tidak tersedia. Pilih salah satu dan isi Script Property GEMINI_MODEL: ' + models.filter(function (m) { return /flash/.test(m); }).join(', ');
+    console.log(message);
+    return { ok: ok, message: message };
+  } catch (e) {
+    console.log('Gagal: ' + e.message);
+    return { ok: false, message: e.message };
+  }
+}
+
 /** Ukur lama hashing kata sandi untuk menyetel PASSWORD_HASH_ITERATIONS. */
 function benchmarkPasswordHashing() {
   var rounds = [1000, 2000, 5000];

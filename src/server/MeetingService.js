@@ -36,8 +36,11 @@ var Meetings_ = (function () {
       ownerId: m.ownerId,
       ownerName: names[m.ownerId] || 'Tidak diketahui',
       status: m.status,
-      hasTranscript: !!m.transcriptFileId,
-      hasMom: !!m.momFileId
+      progressText: m.progressText || '',
+      progressPercent: Util_.toInt(m.progressPercent, 0),
+      hasTranscript: !!m.transcriptFileId && m.status === Config_.MEETING_STATUS.COMPLETED,
+      hasMom: !!m.momFileId,
+      hasResult: !!m.resultFileId
     };
   }
 
@@ -153,6 +156,7 @@ var Meetings_ = (function () {
       meetingDate: state.meetingDate,
       ownerId: user.id,
       status: Config_.MEETING_STATUS.QUEUED,
+      progressText: 'Menunggu giliran diproses',
       uploadedAt: now,
       recordingFileId: result.fileId,
       recordingFileName: state.fileName,
@@ -164,8 +168,10 @@ var Meetings_ = (function () {
     Db_.insert('Meetings', meeting);
     Db_.insert('ProcessingQueue', {
       id: Util_.uuid(), meetingId: meeting.id, status: Config_.QUEUE_STATUS.PENDING, attempts: '0',
-      workerId: '', claimedAt: '', lastUpdateAt: now, errorMessage: '', createdAt: now, updatedAt: now
+      workerId: '', claimedAt: '', lastUpdateAt: now, errorMessage: '', createdAt: now, updatedAt: now, stage: 'upload'
     });
+    // Mulai pemrosesan otomatis segera (trigger berkala tetap menjadi cadangan).
+    Processor_.kick();
     Log_.write({
       action: 'meeting.uploaded', userId: user.id, username: user.username, targetType: 'meeting', targetId: meeting.id,
       details: { sizeBytes: state.size, extension: Util_.fileExtension(state.fileName) }

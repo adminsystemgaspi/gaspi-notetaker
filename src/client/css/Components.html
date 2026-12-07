@@ -177,6 +177,37 @@
 
   .pager { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-top: var(--s5); font-size: var(--text-sm); color: var(--muted); }
 
+  /* ---------- Tahapan proses meeting ---------- */
+  .steps { display: flex; list-style: none; margin: 0 0 var(--s6); padding: 0; border-top: 1px solid var(--line); }
+  .steps__item {
+    flex: 1; padding: var(--s3) var(--s2) 0 0; font-size: var(--text-sm); line-height: var(--lh-heading); color: var(--muted);
+    border-top: 3px solid transparent; margin-top: -2px;
+  }
+  .steps__item--done { color: var(--ink); border-top-color: var(--ok); }
+  .steps__item--current { color: var(--accent-strong); font-weight: 600; border-top-color: var(--accent); }
+  .steps__item--failed { color: var(--danger); font-weight: 600; border-top-color: var(--danger); }
+  .progress-panel { max-width: 60ch; margin-bottom: var(--s8); }
+  .progress-panel .progress { margin: var(--s3) 0; }
+
+  /* ---------- Hasil meeting ---------- */
+  .result { max-width: 860px; margin-top: var(--s8); }
+  .result .section-head { flex-wrap: wrap; }
+  .table--edit td { padding: var(--s2) var(--s2) var(--s2) 0; vertical-align: middle; }
+  .table--edit .input { min-height: 40px; }
+  .transcript summary { cursor: pointer; font-weight: 600; font-size: var(--text-lg); line-height: var(--lh-heading); padding: var(--s2) 0; }
+  .transcript__text {
+    margin: var(--s3) 0 0; padding: var(--s4); max-height: 480px; overflow: auto;
+    background: var(--surface); border-radius: var(--radius-sm);
+    font-family: var(--font); font-size: var(--text-sm); line-height: var(--lh-body); white-space: pre-wrap;
+  }
+  @media (max-width: 720px) {
+    .steps__item { font-size: var(--text-xs); }
+    .table--edit thead { display: none; }
+    .table--edit, .table--edit tbody, .table--edit tr, .table--edit td { display: block; width: 100%; }
+    .table--edit tr { padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+    .table--edit td { padding: var(--s1) 0; border: 0; }
+  }
+
   /* ---------- Dialog ---------- */
   .dialog-backdrop {
     position: fixed; inset: 0; z-index: 60;

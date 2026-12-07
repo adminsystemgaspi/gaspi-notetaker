@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const zipLib = require('./zip');
 
 const SRC = path.resolve(__dirname, '../../src');
 
@@ -27,7 +28,7 @@ function toBuffer(value) {
 function createMock(options = {}) {
   let idSeq = 0;
   const nextId = (prefix) => `${prefix}_${(++idSeq).toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
-  const state = { reads: {}, lock: { held: false }, properties: {}, cache: new Map(), spreadsheets: new Map(), folders: new Map(), files: new Map(), uploads: new Map(), fetchLog: [], logs: [] };
+  const state = { triggers: [], gemini: null, reads: {}, lock: { held: false }, properties: {}, cache: new Map(), spreadsheets: new Map(), folders: new Map(), files: new Map(), uploads: new Map(), fetchLog: [], logs: [] };
 
   // ---------- Blob ----------
   function Blob(bytes, contentType, name) {
@@ -59,6 +60,7 @@ function createMock(options = {}) {
   File.prototype.moveTo = function (folder) { this.parentId = folder.id; return this; };
   File.prototype.getUrl = function () { return 'https://drive.mock/file/' + this.id; };
   File.prototype.getSharingAccess = function () { return 'PRIVATE'; };
+  File.prototype.setContent = function (s) { this.blob = new Blob(String(s), 'text/plain', this.name); return this; };
 
   function Folder(name, parentId) {
     this.id = nextId('folder'); this.name = name; this.parentId = parentId || null; this.trashed = false;
@@ -191,11 +193,15 @@ function createMock(options = {}) {
     },
     newBlob: (data, type, name) => new Blob(data, type, name),
     formatDate: (date, tz, fmt) => {
-      const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+      const parts = new Intl.DateTimeFormat('en-GB', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
       const get = (t) => parts.find((p) => p.type === t).value;
-      if (fmt !== 'yyyyMMdd') throw new Error('Unsupported format in mock');
-      return get('year') + get('month') + get('day');
-    }
+      const map = { yyyy: get('year'), MM: get('month'), dd: get('day'), HH: get('hour'), mm: get('minute') };
+      if (!['yyyyMMdd', 'dd/MM/yyyy', 'dd/MM/yyyy HH:mm'].includes(fmt)) throw new Error('Unsupported format in mock: ' + fmt);
+      return fmt.replace(/yyyy|MM|dd|HH|mm/g, (k) => map[k]);
+    },
+    sleep: (ms) => { clock.offsetMs += ms; },
+    zip: (blobs, name) => new Blob(zipLib.zip(blobs.map((b) => ({ name: b.getName(), data: toBuffer(b._bytes) }))), 'application/zip', name || 'archive.zip'),
+    unzip: (blob) => zipLib.unzip(toBuffer(blob._bytes)).map((e) => new Blob(e.data, 'application/octet-stream', e.name))
   };
 
   // ---------- Properties / Cache / Lock ----------
@@ -263,6 +269,9 @@ function createMock(options = {}) {
         state.uploads.delete(id);
         return response(200, JSON.stringify({ id: file.getId(), name: file.getName() }));
       }
+      if (url.startsWith('https://generativelanguage.googleapis.com/') || url.startsWith('https://gemini.mock/')) {
+        return geminiFetch(url, method, opts);
+      }
       const dl = /^https:\/\/www\.googleapis\.com\/drive\/v3\/files\/([^?]+)\?alt=media$/.exec(url);
       if (dl) {
         const f = state.files.get(decodeURIComponent(dl[1]));
@@ -274,6 +283,93 @@ function createMock(options = {}) {
       throw new Error('Unexpected fetch ' + method + ' ' + url);
     }
   };
+
+  // ---------- Gemini API tiruan ----------
+  // state.gemini.audioSeconds: durasi audio; state.gemini.failures: [{ match, code }] dipakai sekali per entri.
+  state.gemini = { audioSeconds: 1500, activationPolls: 1, files: {}, uploads: {}, requests: [], failures: [], summary: null, segmentCalls: 0, uploadedBytes: {} };
+  let geminiSeq = 0;
+  function geminiFetch(url, method, opts) {
+    const g = state.gemini;
+    const headers = opts.headers || {};
+    g.requests.push({ url, method, hasKeyHeader: !!headers['x-goog-api-key'] });
+    if (/[?&]key=/.test(url)) throw new Error('API key tidak boleh ada di URL');
+    if (!url.startsWith('https://gemini.mock/') && headers['x-goog-api-key'] !== (g.validKey || state.properties.GEMINI_API_KEY)) {
+      return response(403, JSON.stringify({ error: { message: 'API key not valid' } }));
+    }
+    const failIdx = g.failures.findIndex((f) => url.includes(f.match));
+    if (failIdx !== -1) {
+      const f = g.failures.splice(failIdx, 1)[0];
+      if (f.throws) throw new Error('Request timed out');
+      return response(f.code, JSON.stringify({ error: { message: f.message || 'mock failure' } }));
+    }
+    if (url === 'https://generativelanguage.googleapis.com/upload/v1beta/files' && method === 'post') {
+      const id = 'up' + (++geminiSeq);
+      g.uploads[id] = { size: Number(headers['X-Goog-Upload-Header-Content-Length']), mime: headers['X-Goog-Upload-Header-Content-Type'], chunks: [], received: 0 };
+      return response(200, '', { 'X-Goog-Upload-URL': 'https://gemini.mock/upload/' + id, 'X-Goog-Upload-Chunk-Granularity': '8388608' });
+    }
+    const up = /^https:\/\/gemini\.mock\/upload\/(\w+)$/.exec(url);
+    if (up) {
+      const u = g.uploads[up[1]];
+      if (!u) return response(404, '{}');
+      if (Number(headers['X-Goog-Upload-Offset']) !== u.received) return response(400, JSON.stringify({ error: { message: 'bad offset' } }));
+      const buf = toBuffer(opts.payload);
+      u.chunks.push(buf); u.received += buf.length;
+      if (headers['X-Goog-Upload-Command'] !== 'upload, finalize') return response(200, '');
+      if (u.received !== u.size) return response(400, JSON.stringify({ error: { message: 'size mismatch' } }));
+      const fid = 'f' + (++geminiSeq);
+      const file = { name: 'files/' + fid, uri: 'https://generativelanguage.googleapis.com/v1beta/files/' + fid, mimeType: u.mime, state: 'PROCESSING', polls: 0 };
+      g.files[file.name] = file;
+      g.uploadedBytes[file.name] = Buffer.concat(u.chunks);
+      return response(200, JSON.stringify({ file: { name: file.name, uri: file.uri, mimeType: file.mimeType, state: file.state } }));
+    }
+    const fileMatch = /^https:\/\/generativelanguage\.googleapis\.com\/v1beta\/(files\/\w+)$/.exec(url);
+    if (fileMatch) {
+      const f = g.files[fileMatch[1]];
+      if (method === 'delete') { delete g.files[fileMatch[1]]; return response(200, '{}'); }
+      if (!f) return response(404, JSON.stringify({ error: { message: 'File not found' } }));
+      f.polls++;
+      if (f.state === 'PROCESSING' && f.polls > g.activationPolls) f.state = 'ACTIVE';
+      return response(200, JSON.stringify({ name: f.name, uri: f.uri, mimeType: f.mimeType, state: f.state }));
+    }
+    if (/\/v1beta\/models\?pageSize=/.test(url)) {
+      return response(200, JSON.stringify({ models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-3.1-flash-lite', supportedGenerationMethods: ['generateContent'] }] }));
+    }
+    const gen = /\/v1beta\/models\/([^:]+):(generateContent|countTokens)$/.exec(url);
+    if (gen) {
+      const body = JSON.parse(opts.payload);
+      const parts = body.contents[0].parts;
+      const filePart = parts.find((p) => p.file_data);
+      if (filePart && !g.files[filePart.file_data.file_uri.replace('https://generativelanguage.googleapis.com/v1beta/', '')]) {
+        return response(404, JSON.stringify({ error: { message: 'File not found' } }));
+      }
+      if (gen[2] === 'countTokens') return response(200, JSON.stringify({ totalTokens: g.audioSeconds * 32 }));
+      const prompt = parts.filter((p) => p.text).map((p) => p.text).join('\n');
+      let text;
+      if (body.generationConfig && body.generationConfig.responseMimeType === 'application/json') {
+        g.lastSummaryPrompt = prompt;
+        text = JSON.stringify(g.summary || {
+          ringkasan: 'Rapat membahas jadwal distribusi.\n\nTim sepakat menambah satu armada.',
+          poinPenting: ['Jadwal distribusi Desember', 'Kebutuhan armada tambahan'],
+          keputusan: ['Menambah satu armada mulai minggu depan'],
+          actionItems: [{ tugas: 'Siapkan kontrak sewa armada', pic: 'Budi', deadline: '15 Desember 2026' }, { tugas: 'Kirim jadwal baru ke cabang', pic: '', deadline: '' }],
+          peserta: ['Budi', 'Sari'],
+          perluKonfirmasi: ['Biaya sewa armada belum disebutkan']
+        });
+      } else {
+        g.segmentCalls++;
+        const m = /rentang waktu (\d+):(\d+) sampai (\d+):(\d+)/.exec(prompt);
+        const start = Number(m[1]) * 60 + Number(m[2]);
+        const end = Number(m[3]) * 60 + Number(m[4]);
+        if (start >= g.audioSeconds) text = '[AKHIR_AUDIO]';
+        else {
+          text = '[' + m[1] + ':' + m[2] + '] Pembicara 1: isi pembicaraan detik ' + start + ' sampai ' + Math.min(end, g.audioSeconds) + '.';
+          if (end >= g.audioSeconds) text += '\n[AKHIR_AUDIO]';
+        }
+      }
+      return response(200, JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] }));
+    }
+    throw new Error('Unexpected Gemini fetch ' + method + ' ' + url);
+  }
 
   // ---------- HtmlService / ContentService ----------
   function readClientFile(name) {
@@ -311,7 +407,25 @@ function createMock(options = {}) {
     SpreadsheetApp, DriveApp, Utilities, UrlFetchApp, LockService, HtmlService, ContentService,
     PropertiesService: { getScriptProperties: () => scriptProperties },
     CacheService: { getScriptCache: () => scriptCache },
-    ScriptApp: { getOAuthToken: () => 'mock-oauth-token' },
+    ScriptApp: (() => {
+      let seq = 0;
+      const make = (handler, kind, value) => {
+        const t = { id: 'trg_' + (++seq), handler, kind, value, getUniqueId() { return this.id; }, getHandlerFunction() { return this.handler; } };
+        state.triggers.push(t);
+        return t;
+      };
+      return {
+        getOAuthToken: () => 'mock-oauth-token',
+        newTrigger: (handler) => ({
+          timeBased: () => ({
+            after: (ms) => ({ create: () => make(handler, 'after', ms) }),
+            everyMinutes: (n) => ({ create: () => make(handler, 'every', n) })
+          })
+        }),
+        getProjectTriggers: () => state.triggers.slice(),
+        deleteTrigger: (t) => { state.triggers = state.triggers.filter((x) => x.id !== t.getUniqueId()); }
+      };
+    })(),
     Date: class extends Date {
       constructor(...a) { if (a.length === 0) super(clock.now()); else super(...a); }
       static now() { return clock.now(); }

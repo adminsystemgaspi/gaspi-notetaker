@@ -2,7 +2,11 @@
 
 Aplikasi internal untuk mengubah rekaman meeting menjadi Minutes of Meeting (MoM).
 
-**Status: Phase 01 (fondasi).** Yang sudah berjalan: login, akun dan role, unggah rekaman ke Google Drive, riwayat meeting, template DOCX, activity log, pengaturan, dan antrean untuk AI Worker. Transkripsi, ringkasan AI, dan pembuatan DOCX dikerjakan di fase berikutnya.
+**Alur aplikasi:** Unggah rekaman → Menunggu → Sedang diproses → Selesai → Unduh DOCX.
+
+Rekaman diproses otomatis oleh Apps Script memakai Gemini API (free tier Google AI Studio): transkrip, ringkasan, poin penting, keputusan, action items, lalu dokumen MoM DOCX dari template aktif. Hasil bisa diperiksa dan diedit sebelum diunduh. Pemrosesan butuh API key Gemini (lihat [bagian 7a](#7a-mengaktifkan-pemrosesan-ai-otomatis)). Tanpa key, rekaman tetap tersimpan di antrean.
+
+Persiapan pindah hosting frontend ke GitHub Pages ada di [docs/GITHUB-PAGES.md](docs/GITHUB-PAGES.md).
 
 Aplikasi berjalan sepenuhnya di akun Google Anda:
 
@@ -12,7 +16,7 @@ Aplikasi berjalan sepenuhnya di akun Google Anda:
 | Database | Google Sheets | Gratis |
 | File (rekaman, transkrip, template, MoM) | Google Drive | Gratis dalam kuota penyimpanan akun |
 | Kode sumber | GitHub (repository ini) | Gratis |
-| AI (fase berikutnya) | Python di komputer kantor | Tanpa biaya cloud |
+| AI (transkripsi dan ringkasan) | Gemini API, free tier Google AI Studio | Gratis dalam batas kuota. Lihat catatan privasi di bagian 9 |
 
 ---
 
@@ -25,6 +29,8 @@ Aplikasi berjalan sepenuhnya di akun Google Anda:
 5. [Script Properties](#5-script-properties)
 6. [Deployment](#6-deployment)
 7. [Membuat akun Superadmin pertama](#7-membuat-akun-superadmin-pertama)
+   - [7a. Mengaktifkan pemrosesan AI otomatis](#7a-mengaktifkan-pemrosesan-ai-otomatis)
+   - [7b. Template DOCX](#7b-template-docx)
 8. [Menguji login dan role](#8-menguji-login-dan-role)
 9. [Keterbatasan yang masih ada](#9-keterbatasan-yang-masih-ada)
 10. [Untuk developer](#10-untuk-developer)
@@ -48,7 +54,11 @@ Aplikasi berjalan sepenuhnya di akun Google Anda:
 | `TemplateService.js` | Unggah template DOCX, template aktif, judul dokumen, logo |
 | `SettingsService.js` | Pengaturan sistem di sheet SystemSettings |
 | `LogService.js` | Activity log dengan penyaringan data sensitif |
-| `WorkerService.js` | Endpoint dan status AI Worker (heartbeat, antrean) |
+| `AiService.js` | Klien Gemini API: unggah rekaman bertahap, transkrip per segmen, ringkasan terstruktur |
+| `ProcessorService.js` | Pemrosesan antrean otomatis lewat trigger, coba ulang, status pemrosesan |
+| `ResultService.js` | Simpan, baca, dan edit hasil MoM (JSON di Drive) |
+| `DocxService.js` | Isi template DOCX dan template bawaan |
+| `WorkerService.js` | Endpoint AI Worker opsional (Python lokal), tidak wajib lagi |
 | `Api.js` | `doGet` (halaman web), `api` (semua permintaan dari browser), `doPost` (AI Worker) |
 | `Setup.js` | Fungsi yang dijalankan dari editor: `setup`, `createFirstSuperadmin`, dan lainnya |
 
@@ -74,7 +84,9 @@ Aplikasi berjalan sepenuhnya di akun Google Anda:
 |---|---|
 | `src/appsscript.json` | Manifest Apps Script: zona waktu, izin, pengaturan Web App |
 | `.clasp.json.example` | Contoh konfigurasi clasp |
-| `docs/AI-WORKER.md` | Cara kerja komunikasi Apps Script dan AI Worker |
+| `docs/AI-WORKER.md` | Protokol AI Worker opsional (tidak wajib sejak pemrosesan Gemini) |
+| `docs/GITHUB-PAGES.md` | Audit dan langkah memindahkan frontend ke GitHub Pages |
+| `tools/build-web.js`, `.github/workflows/pages.yml` | Build dan deploy frontend GitHub Pages (manual) |
 | `tests/` | Tes otomatis kode server (Node.js) dengan tiruan Sheets/Drive |
 | `tools/devserver/` | Server lokal untuk mencoba tampilan tanpa deploy |
 
@@ -237,6 +249,29 @@ Fungsi ini hanya bekerja satu kali. Bila sudah ada Superadmin, tidak ada akun ba
 
 Kenapa aman walau fungsi ini bisa dipanggil dari browser: fungsi hanya membaca username dan kata sandi dari Script Properties, yang hanya bisa diisi pemilik project dari editor. Orang lain yang memanggilnya tidak bisa menentukan akun apa yang dibuat.
 
+## 7a. Mengaktifkan pemrosesan AI otomatis
+
+1. Buka https://aistudio.google.com, masuk dengan akun Google, pilih **Get API key** lalu **Create API key**. Tidak perlu kartu kredit untuk free tier.
+2. Di editor Apps Script: **Setelan project** > **Properti skrip** > tambahkan `GEMINI_API_KEY` dengan nilai key tadi. Jangan simpan key di kode, GitHub, atau chat.
+3. Jalankan fungsi **checkAiConnection** (file `Setup`). Log harus berisi "API key valid. Model ... tersedia." Bila model tidak tersedia, log menampilkan model lain; isi Script Property `GEMINI_MODEL` dengan salah satunya.
+4. Jalankan fungsi **installAutoProcessing**. Google akan meminta izin baru ("kelola trigger"), pilih **Allow**. Setelah itu antrean diperiksa setiap 5 menit, dan setiap rekaman baru langsung dijadwalkan dalam beberapa detik.
+5. Dashboard menampilkan **Pemrosesan otomatis: Aktif**. Rekaman yang sudah menunggu di antrean ikut diproses.
+
+Cara kerja di belakang layar (pengguna tidak perlu tahu): rekaman dikirim bertahap ke Gemini, ditranskrip per 10 menit, diringkas, lalu DOCX dibuat dari template aktif. Setiap tahap disimpan, jadi proses bisa berlanjut di eksekusi berikutnya. Gangguan sementara (kuota, jaringan) dicoba ulang otomatis sampai 5 kali. Kegagalan permanen ditampilkan dengan alasannya, dan pemilik meeting bisa menekan **Coba lagi**.
+
+## 7b. Template DOCX
+
+Template diisi langsung di dalam file DOCX tanpa konversi, jadi logo, font, ukuran teks, header, dan tata letak tidak berubah. Tulis placeholder berikut di template (persis, dengan kurung kurawal ganda):
+
+| Placeholder | Isi |
+|---|---|
+| `{{JUDUL_DOKUMEN}}` | Judul dokumen dari pengaturan template |
+| `{{JUDUL_MEETING}}`, `{{TANGGAL}}`, `{{WAKTU_UNGGAH}}`, `{{PENGUNGGAH}}`, `{{MEETING_ID}}` | Informasi meeting |
+| `{{PESERTA}}`, `{{RINGKASAN}}`, `{{POIN_PENTING}}`, `{{KEPUTUSAN}}`, `{{PERLU_KONFIRMASI}}`, `{{ACTION_ITEMS}}` | Daftar. Letakkan sendirian di satu paragraf (boleh bullet atau numbering): paragraf digandakan per butir dengan format yang sama |
+| `{{AI_NO}}`, `{{AI_TUGAS}}`, `{{AI_PIC}}`, `{{AI_DEADLINE}}` | Di satu baris tabel: baris itu digandakan per action item |
+
+PIC atau deadline yang tidak disebut di rekaman ditulis **Perlu dikonfirmasi**, tidak dikarang. Template tanpa placeholder tetap bisa dipakai: isi MoM ditambahkan di akhir dokumen. Bila belum ada template aktif, dipakai template bawaan sederhana.
+
 ## 8. Menguji login dan role
 
 Buka Web app URL, lalu lakukan uji berikut. Centang setiap baris yang berhasil.
@@ -299,10 +334,16 @@ Aplikasi ini cocok untuk penggunaan internal dengan jumlah akun kecil, tetapi **
 - Kuota Apps Script akun Google biasa (waktu eksekusi, UrlFetch, ukuran Drive) berlaku. Akun Google Workspace punya kuota lebih besar.
 - Unduhan di dalam iframe Apps Script bergantung pada izin unduhan browser. Bila tombol unduh tidak memulai unduhan di browser tertentu, laporkan agar dibuat alternatifnya.
 
-**Belum tersedia di Phase 01**
+**Pemrosesan AI (Gemini free tier)**
 
-- Transkripsi (WhisperX), diarization (Pyannote), ringkasan AI (Ollama), dan pembuatan DOCX.
-- Review dan edit MoM di aplikasi.
+- **Privasi:** pada free tier, Google menyatakan data yang dikirim dapat dipakai untuk meningkatkan produknya ("Used to improve our products: Yes"). Jangan memproses rapat yang sangat rahasia dengan free tier. Pilihannya: aktifkan billing di AI Studio (paid tier, data tidak dipakai, tetapi berbayar), atau gunakan AI Worker lokal.
+- **Kuota:** free tier dibatasi jumlah permintaan per menit dan per hari per project. Satu rekaman 1 jam memakai sekitar 10 permintaan. Bila kuota habis, sistem menunggu dan mencoba lagi otomatis.
+- **Kuota Apps Script:** trigger di akun gmail maksimal 90 menit per hari. Pemeriksaan antrean tiap 5 menit memakai sebagian kecil, sisanya untuk memproses rekaman.
+- **Akurasi:** transkrip dan ringkasan bisa keliru, terutama nama orang, istilah teknis, dan audio berisik. Pembicara diberi label "Pembicara 1, 2, ..." kecuali namanya jelas disebut. Selalu periksa hasil sebelum dibagikan.
+- **Model:** nama model Gemini bisa berubah. Jalankan `checkAiConnection` bila pemrosesan gagal dengan pesan model tidak ditemukan.
+
+**Belum tersedia**
+
 - Penghapusan otomatis rekaman setelah masa simpan. Angka masa simpan di dashboard adalah pengaturan, penghapusannya belum berjalan.
 - Backup otomatis ke folder System Backups.
 - Mengubah username dan menghapus akun. Akun nonaktif tetap dihitung dalam batas 10 akun.
@@ -315,11 +356,13 @@ General Sans dimuat dari Fontshare (https://www.fontshare.com/fonts/general-sans
 ## 10. Untuk developer
 
 ```bash
-npm test        # 33 tes otomatis kode server dengan tiruan Sheets, Drive, Cache, dan UrlFetch
+npm test        # 49 tes otomatis, termasuk alur pemrosesan AI dan pembuatan DOCX kode server dengan tiruan Sheets, Drive, Cache, dan UrlFetch
 npm run dev     # server lokal di http://localhost:8080, data di memori
 ```
 
 Tes menjalankan file `src/server/*.js` yang sama dengan yang dikirim ke Apps Script, di dalam sandbox Node.js yang meniru layanan Google. Tiruan ini meniru perilaku penting (byte bertanda, formula di Sheets, resumable upload Drive), tetapi tetap tiruan. Uji di Apps Script asli tetap wajib sebelum dipakai (bagian 8).
+
+Server lokal memakai tiruan Gemini API (`DEV_AI=0` untuk mematikan). Frontend versi GitHub Pages tersedia di `http://localhost:8081`.
 
 Buka `http://localhost:8080/frame` untuk mencoba aplikasi di dalam iframe sandbox seperti di Apps Script asli. Perilaku link, riwayat halaman, dan unduhan bisa berbeda di dalam iframe, jadi uji juga di alamat ini.
 

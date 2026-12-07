@@ -18,9 +18,11 @@ var Config_ = {
   ROLES: { SUPERADMIN: 'superadmin', USER: 'user' },
   USER_STATUS: { ACTIVE: 'active', INACTIVE: 'inactive' },
 
-  // Status meeting. Status antara (preprocessing s/d generating_document) diisi oleh AI Worker.
+  // Status meeting. Alur utama: queued -> processing -> completed / failed.
+  // Status antara lain (preprocessing dst.) tetap dikenali untuk data lama dan AI Worker opsional.
   MEETING_STATUS: {
     QUEUED: 'queued',
+    PROCESSING: 'processing',
     PREPROCESSING: 'preprocessing',
     TRANSCRIBING: 'transcribing',
     DIARIZING: 'diarizing',
@@ -82,6 +84,10 @@ var Config_ = {
     BACKUPS_FOLDER_ID: 'BACKUPS_FOLDER_ID',
     WORKER_API_KEY: 'WORKER_API_KEY',
     PASSWORD_HASH_ITERATIONS: 'PASSWORD_HASH_ITERATIONS',
+    GEMINI_API_KEY: 'GEMINI_API_KEY',
+    GEMINI_MODEL: 'GEMINI_MODEL',
+    PROCESSOR_LEASE: 'PROCESSOR_LEASE_UNTIL',
+    PROCESSOR_TRIGGER_ID: 'PROCESSOR_TRIGGER_ID',
     BOOTSTRAP_USERNAME: 'BOOTSTRAP_SUPERADMIN_USERNAME',
     BOOTSTRAP_PASSWORD: 'BOOTSTRAP_SUPERADMIN_PASSWORD',
     BOOTSTRAP_FULL_NAME: 'BOOTSTRAP_SUPERADMIN_FULL_NAME',
@@ -98,10 +104,12 @@ var Config_ = {
       'id', 'username', 'passwordHash', 'fullName', 'jobTitle', 'role', 'status',
       'mustChangePassword', 'sessionVersion', 'lastLoginAt', 'createdAt', 'createdBy', 'updatedAt'
     ],
+    // Kolom baru selalu ditambahkan di kanan agar data lama tetap terbaca (lihat Db_.ensureSchema).
     Meetings: [
       'id', 'title', 'meetingDate', 'ownerId', 'status', 'uploadedAt',
       'recordingFileId', 'recordingFileName', 'recordingMimeType', 'recordingSizeBytes',
-      'transcriptFileId', 'momFileId', 'templateId', 'errorMessage', 'createdAt', 'updatedAt'
+      'transcriptFileId', 'momFileId', 'templateId', 'errorMessage', 'createdAt', 'updatedAt',
+      'progressText', 'progressPercent', 'resultFileId', 'aiModel', 'processedAt'
     ],
     Templates: [
       'id', 'name', 'description', 'docxFileId', 'docxFileName', 'docxSizeBytes',
@@ -115,7 +123,9 @@ var Config_ = {
     ],
     ProcessingQueue: [
       'id', 'meetingId', 'status', 'attempts', 'workerId', 'claimedAt', 'lastUpdateAt',
-      'errorMessage', 'createdAt', 'updatedAt'
+      'errorMessage', 'createdAt', 'updatedAt',
+      'stage', 'nextAttemptAt', 'aiFileName', 'aiFileUri', 'aiMimeType', 'uploadUrl',
+      'uploadOffset', 'segmentIndex', 'estDurationSec', 'stageAttempts'
     ]
   },
 
@@ -124,6 +134,7 @@ var Config_ = {
     { key: 'recording_retention_days', value: '30', description: 'Lama rekaman disimpan sebelum dihapus otomatis (berlaku mulai fase penghapusan otomatis).' },
     { key: 'max_upload_mb', value: '500', description: 'Ukuran maksimal file rekaman dalam MB.' },
     { key: 'worker_offline_after_minutes', value: '5', description: 'AI Worker dianggap offline bila tidak mengirim heartbeat selama ini.' },
+    { key: 'processor_last_run_at', value: '', description: 'Diisi otomatis setiap kali pemrosesan otomatis memeriksa antrean.' },
     { key: 'worker_last_heartbeat_at', value: '', description: 'Diisi otomatis oleh AI Worker.' },
     { key: 'worker_last_heartbeat_id', value: '', description: 'Diisi otomatis oleh AI Worker.' },
     { key: 'worker_last_heartbeat_version', value: '', description: 'Diisi otomatis oleh AI Worker.' }
@@ -137,8 +148,21 @@ var Config_ = {
   }
 };
 
+// Pemrosesan otomatis (Gemini API dari Apps Script).
+Config_.PROCESSING = {
+  DEFAULT_MODEL: 'gemini-3.5-flash-lite',
+  SEGMENT_SECONDS: 600,          // transkrip per 10 menit agar setiap panggilan API < 60 detik
+  MAX_SEGMENTS: 60,              // batas aman 10 jam
+  UPLOAD_CHUNK_BYTES: 8 * 1024 * 1024,
+  RUN_BUDGET_MS: 4.5 * 60 * 1000, // sisakan jarak dari batas 6 menit per eksekusi
+  MAX_STAGE_ATTEMPTS: 5,
+  RECURRING_MINUTES: 5,
+  AUDIO_TOKENS_PER_SECOND: 32
+};
+
 Config_.ACTIVE_MEETING_STATUSES = [
   Config_.MEETING_STATUS.QUEUED,
+  Config_.MEETING_STATUS.PROCESSING,
   Config_.MEETING_STATUS.PREPROCESSING,
   Config_.MEETING_STATUS.TRANSCRIBING,
   Config_.MEETING_STATUS.DIARIZING,

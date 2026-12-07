@@ -10,22 +10,30 @@
       return 'Selamat ' + part + ', ' + name;
     }
 
-    function workerBlock(w) {
-      var label, cls, text;
-      if (w.state === 'online') {
-        label = 'Online'; cls = 'ok';
-        text = 'Heartbeat terakhir ' + App.fmt.relative(w.lastHeartbeatAt) + (w.workerId ? ' dari ' + w.workerId : '') + '.';
-      } else if (w.state === 'offline') {
-        label = 'Offline'; cls = 'danger';
-        text = 'Tidak ada kabar sejak ' + App.fmt.dateTime(w.lastHeartbeatAt) + '. Rekaman tetap tersimpan dan akan diproses setelah worker aktif.';
-      } else {
-        label = 'Belum terhubung'; cls = 'off';
-        text = 'AI Worker belum pernah mengirim heartbeat. Rekaman yang diunggah menunggu di antrean.';
-      }
+    /** Status pemrosesan otomatis. Bahasa sederhana untuk User, petunjuk tindakan untuk Superadmin. */
+    function processingBlock(p) {
+      var admin = App.isSuperadmin();
+      var map = {
+        active: ['Aktif', 'ok', 'Rekaman diproses otomatis. Antrean terakhir diperiksa ' + App.fmt.relative(p.lastRunAt) + '.'],
+        stalled: ['Tertunda', 'warn', admin
+          ? 'Antrean belum diperiksa sejak ' + (p.lastRunAt ? App.fmt.dateTime(p.lastRunAt) : 'pemasangan') + '. Periksa trigger processQueue di editor Apps Script.'
+          : 'Pemrosesan sedang tertunda. Rekaman Anda tetap aman di antrean.'],
+        not_scheduled: ['Belum dijadwalkan', 'warn', admin
+          ? 'Jalankan fungsi installAutoProcessing sekali dari editor Apps Script.'
+          : 'Pemrosesan otomatis sedang disiapkan oleh Superadmin. Rekaman Anda tetap aman di antrean.'],
+        not_configured: ['Belum aktif', 'off', admin
+          ? 'Isi Script Property GEMINI_API_KEY, lalu jalankan installAutoProcessing dari editor Apps Script.'
+          : 'Pemrosesan otomatis belum diaktifkan oleh Superadmin. Rekaman Anda tetap aman di antrean.']
+      };
+      var s = map[p.state] || map.not_configured;
+      var queue = p.waiting || p.processing
+        ? el('p', { class: 'muted', style: 'margin-top:8px' }, p.waiting + ' menunggu, ' + p.processing + ' sedang diproses.')
+        : null;
       return el('div', { class: 'aside-block' }, [
-        el('h3', {}, 'AI Worker'),
-        el('p', { style: 'margin-bottom:8px' }, el('span', { class: 'status status--' + cls }, label)),
-        el('p', { class: 'muted' }, text)
+        el('h3', {}, 'Pemrosesan otomatis'),
+        el('p', { style: 'margin-bottom:8px' }, el('span', { class: 'status status--' + s[1] }, s[0])),
+        el('p', { class: 'muted' }, s[2]),
+        queue
       ]);
     }
 
@@ -83,7 +91,7 @@
         }
 
         var aside = el('aside', {}, [
-          workerBlock(d.worker),
+          processingBlock(d.processing),
           el('div', { class: 'aside-block' }, [
             el('h3', {}, 'Masa simpan rekaman'),
             el('p', {}, [el('strong', {}, d.retentionDays + ' hari'), ' setelah diunggah.']),
