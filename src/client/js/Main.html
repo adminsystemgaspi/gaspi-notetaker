@@ -23,7 +23,7 @@
     App.enterApp = function () {
       document.getElementById('app').hidden = false;
       App.layout.mount();
-      if (!location.hash || location.hash === '#/' || location.hash === '#') history.replaceState(null, '', '#/dashboard');
+      if (!location.hash || location.hash === '#/' || location.hash === '#') App.replaceRoute('dashboard');
       App.render();
     };
 
@@ -33,7 +33,7 @@
       App.session.user = null;
       App.closeDialog();
       // Akun berikutnya yang masuk mulai dari dashboard, bukan halaman terakhir akun ini.
-      history.replaceState(null, '', '#/dashboard');
+      App.replaceRoute('dashboard');
       // Token dikirim langsung karena App.session sudah dikosongkan lebih dulu.
       if (token) google.script.run.withFailureHandler(function () {}).api({ action: 'auth.logout', token: token, payload: {} });
       App.pages.login('Anda sudah keluar.');

@@ -123,6 +123,15 @@
     return { name: parts[0] || 'dashboard', param: parts[1] ? decodeURIComponent(parts[1]) : null };
   };
 
+  /**
+   * Ganti hash tanpa menambah riwayat. Aplikasi berjalan di dalam iframe Apps Script,
+   * jadi hash yang diubah adalah milik iframe, bukan halaman induk.
+   */
+  App.replaceRoute = function (path) {
+    try { history.replaceState(null, '', '#/' + path); }
+    catch (e) { location.replace('#/' + path); }
+  };
+
   App.go = function (path) {
     if (location.hash === '#/' + path) App.render();
     else location.hash = '#/' + path;

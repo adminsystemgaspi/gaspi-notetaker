@@ -321,6 +321,8 @@ npm run dev     # server lokal di http://localhost:8080, data di memori
 
 Tes menjalankan file `src/server/*.js` yang sama dengan yang dikirim ke Apps Script, di dalam sandbox Node.js yang meniru layanan Google. Tiruan ini meniru perilaku penting (byte bertanda, formula di Sheets, resumable upload Drive), tetapi tetap tiruan. Uji di Apps Script asli tetap wajib sebelum dipakai (bagian 8).
 
+Buka `http://localhost:8080/frame` untuk mencoba aplikasi di dalam iframe sandbox seperti di Apps Script asli. Perilaku link, riwayat halaman, dan unduhan bisa berbeda di dalam iframe, jadi uji juga di alamat ini.
+
 `npm run dev` mencetak kata sandi Superadmin lokal dan `WORKER_API_KEY` lokal di terminal. Keduanya acak setiap kali dijalankan dan hanya berlaku di komputer Anda.
 
 Konvensi kode:

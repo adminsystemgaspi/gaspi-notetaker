@@ -61,6 +61,14 @@ http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       return res.end(html);
     }
+    if (req.method === 'GET' && req.url === '/frame') {
+      // Meniru cara Apps Script menampilkan Web App: halaman induk dengan iframe sandbox.
+      // Dipakai untuk menguji perilaku link, hash routing, dan unduhan di dalam iframe.
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end('<!DOCTYPE html><html><head><title>Wrapper</title><style>html,body,iframe{margin:0;border:0;width:100%;height:100%}</style></head>' +
+        '<body><iframe id="sandboxFrame" src="/" sandbox="allow-downloads allow-forms allow-modals allow-popups ' +
+        'allow-popups-to-escape-sandbox allow-same-origin allow-scripts allow-top-navigation-by-user-activation"></iframe></body></html>');
+    }
     if (req.method === 'POST' && req.url === '/__api') {
       const body = JSON.parse(await readBody(req));
       const delay = Number(process.env.DEV_LATENCY_MS || 0);
