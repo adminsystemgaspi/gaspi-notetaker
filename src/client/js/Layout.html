@@ -1,0 +1,93 @@
+<script>
+  /** Kerangka halaman setelah login: sidebar, topbar mobile, area konten. */
+  (function () {
+    var el = App.el;
+
+    var NAV_USER = [
+      { route: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
+      { route: 'meetings', label: 'Riwayat meeting', icon: 'history' },
+      { route: 'profile', label: 'Profil', icon: 'profile' }
+    ];
+    var NAV_ADMIN = [
+      { route: 'templates', label: 'Template', icon: 'template' },
+      { route: 'users', label: 'Akun pengguna', icon: 'users' },
+      { route: 'logs', label: 'Log aktivitas', icon: 'logs' }
+    ];
+
+    function brand() {
+      return el('div', { class: 'brand' }, [
+        el('div', { class: 'brand__mark', 'aria-hidden': 'true' }, [el('span'), el('span'), el('span'), el('span'), el('span')]),
+        el('div', { class: 'brand__name' }, ['Gaspi', el('small', {}, 'Meeting Note Taker')])
+      ]);
+    }
+
+    function navLink(item, current) {
+      return el('a', {
+        href: '#/' + item.route,
+        'aria-current': item.route === current ? 'page' : null,
+        html: App.icon(item.icon) + '<span></span>'
+      });
+    }
+
+    App.layout = {
+      shell: null,
+      content: null,
+
+      mount: function () {
+        var root = App.clear(document.getElementById('app'));
+        var nav = el('nav', { class: 'nav', 'aria-label': 'Menu utama' });
+        var user = App.session.user;
+        var sidebar = el('aside', { class: 'sidebar', id: 'sidebar' }, [
+          brand(),
+          nav,
+          el('div', { class: 'sidebar__footer' }, [
+            el('div', { class: 'sidebar__user' }, user.fullName || user.username),
+            el('div', { class: 'sidebar__role' }, user.role === 'superadmin' ? 'Superadmin' : (user.jobTitle || 'User')),
+            el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: App.logout, html: App.icon('logout') + '<span>Keluar</span>' })
+          ])
+        ]);
+        var menuBtn = el('button', { class: 'btn btn--ghost btn--icon', type: 'button', 'aria-label': 'Buka menu', 'aria-controls': 'sidebar', 'aria-expanded': 'false', html: App.icon('menu') });
+        var topbar = el('header', { class: 'topbar' }, [brand(), menuBtn]);
+        var content = el('main', { class: 'content', id: 'content', tabindex: '-1' });
+        var shell = el('div', { class: 'shell' }, [sidebar, el('div', { class: 'main' }, [topbar, content])]);
+
+        menuBtn.addEventListener('click', function () {
+          var open = shell.classList.toggle('nav-open');
+          menuBtn.setAttribute('aria-expanded', String(open));
+        });
+        shell.addEventListener('click', function (e) {
+          // Tutup menu mobile saat link dipilih atau area gelap diklik.
+          if (!shell.classList.contains('nav-open')) return;
+          if (e.target.closest('.nav a') || (!e.target.closest('.sidebar') && !e.target.closest('.topbar'))) {
+            shell.classList.remove('nav-open');
+            menuBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+
+        root.appendChild(shell);
+        this.shell = shell;
+        this.nav = nav;
+        this.content = content;
+      },
+
+      setActive: function (route) {
+        var nav = App.clear(this.nav);
+        var group = route === 'meeting' ? 'meetings' : route;
+        NAV_USER.forEach(function (item) { nav.appendChild(navLink(item, group)); });
+        if (App.isSuperadmin()) {
+          nav.appendChild(el('div', { class: 'nav__group', role: 'separator' }));
+          NAV_ADMIN.forEach(function (item) { nav.appendChild(navLink(item, group)); });
+        }
+        // Isi label lewat textContent.
+        var items = NAV_USER.concat(App.isSuperadmin() ? NAV_ADMIN : []);
+        nav.querySelectorAll('a span').forEach(function (span, i) { span.textContent = items[i].label; });
+      },
+
+      setProgress: function (on) {
+        var bar = document.getElementById('route-progress');
+        if (on && !bar) document.body.appendChild(el('div', { class: 'route-progress', id: 'route-progress', 'aria-hidden': 'true' }));
+        if (!on && bar) bar.remove();
+      }
+    };
+  })();
+</script>

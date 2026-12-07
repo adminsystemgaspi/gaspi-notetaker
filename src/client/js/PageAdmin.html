@@ -1,0 +1,362 @@
+<script>
+  /**
+   * Halaman Superadmin (akun, template, log) dan Profil.
+   * Menyembunyikan menu bukan pengamanan: semua aksi di sini diperiksa ulang role-nya di server.
+   */
+  (function () {
+    var el = App.el;
+
+    // ================= Akun pengguna =================
+    App.pages.users = function (container, ctx) {
+      return App.api('users.list').then(function (data) {
+        if (ctx.stale()) return;
+        App.clear(container);
+        var full = data.total >= data.maxAccounts;
+        var addBtn = el('button', { class: 'btn btn--primary', type: 'button', disabled: full }, 'Tambah akun');
+        addBtn.addEventListener('click', function () { userDialog(null); });
+
+        container.appendChild(el('div', { class: 'page-head' }, [
+          el('div', {}, [el('h1', {}, 'Akun pengguna'), el('p', { class: 'num' }, data.total + ' dari ' + data.maxAccounts + ' akun terpakai, termasuk Superadmin.')]),
+          addBtn
+        ]));
+        if (full) container.appendChild(el('div', { class: 'notice notice--warn', style: 'margin-bottom:24px' }, 'Batas akun sudah penuh. Akun nonaktif tetap dihitung, jadi akun baru belum bisa dibuat.'));
+
+        var tbody = el('tbody');
+        var me = App.session.user.id;
+        data.items.forEach(function (u) {
+          var actions = el('div', { class: 'actions' });
+          var edit = el('button', { class: 'btn btn--sm', type: 'button' }, 'Ubah');
+          edit.addEventListener('click', function () { userDialog(u); });
+          actions.appendChild(edit);
+          if (u.id !== me) {
+            var reset = el('button', { class: 'btn btn--sm', type: 'button' }, 'Reset kata sandi');
+            reset.addEventListener('click', function () { resetPassword(u); });
+            var toggle = el('button', { class: 'btn btn--sm' + (u.status === 'active' ? ' btn--danger' : ''), type: 'button' }, u.status === 'active' ? 'Nonaktifkan' : 'Aktifkan');
+            toggle.addEventListener('click', function () { toggleStatus(u); });
+            actions.appendChild(reset);
+            actions.appendChild(toggle);
+          }
+          tbody.appendChild(el('tr', {}, [
+            el('td', {}, [el('div', { class: 'cell-title' }, u.fullName || u.username), el('div', { class: 'cell-sub' }, '@' + u.username + (u.id === me ? ' (Anda)' : ''))]),
+            el('td', { 'data-label': 'Jabatan' }, u.jobTitle || '-'),
+            el('td', { 'data-label': 'Role' }, u.role === 'superadmin' ? 'Superadmin' : 'User'),
+            el('td', {}, el('span', { class: 'status status--' + (u.status === 'active' ? 'ok' : 'off') }, u.status === 'active' ? 'Aktif' : 'Nonaktif')),
+            el('td', { 'data-label': 'Dibuat', class: 'num' }, App.fmt.dateTime(u.createdAt)),
+            el('td', { 'data-label': 'Terakhir masuk', class: 'num' }, u.lastLoginAt ? App.fmt.relative(u.lastLoginAt) : 'Belum pernah'),
+            el('td', { class: 'right' }, actions)
+          ]));
+        });
+        container.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table table--stack' }, [
+          el('thead', {}, el('tr', {}, ['Nama', 'Jabatan', 'Role', 'Status', 'Dibuat', 'Terakhir masuk', ''].map(function (h) { return el('th', { scope: 'col' }, h); }))),
+          tbody
+        ])));
+      });
+    };
+
+    function showTemporaryPassword(title, user, password) {
+      App.dialog({
+        title: title,
+        description: 'Berikan kata sandi sementara ini kepada ' + (user.fullName || user.username) + '. Kata sandi hanya ditampilkan sekali dan wajib diganti saat masuk pertama kali.',
+        body: el('div', {}, [el('p', {}, ['Username: ', el('strong', {}, user.username)]), App.secretBox(password)]),
+        actions: [el('button', { class: 'btn btn--primary', type: 'button', onclick: function () { App.closeDialog(); App.render(); } }, 'Selesai')],
+        persistent: true
+      });
+    }
+
+    function userDialog(user) {
+      var isNew = !user;
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var username = el('input', { class: 'input', id: 'u-username', maxlength: 32, autocapitalize: 'none', spellcheck: 'false', value: isNew ? '' : user.username, disabled: !isNew });
+      var fullName = el('input', { class: 'input', id: 'u-name', maxlength: 100, value: isNew ? '' : (user.fullName || '') });
+      var jobTitle = el('input', { class: 'input', id: 'u-job', maxlength: 100, value: isNew ? '' : (user.jobTitle || '') });
+      var save = el('button', { class: 'btn btn--primary', type: 'submit', form: 'user-form' }, isNew ? 'Buat akun' : 'Simpan perubahan');
+      var form = el('form', { id: 'user-form', novalidate: true }, [
+        errorBox,
+        App.field('Username', username, isNew ? 'Huruf kecil, angka, titik, garis bawah, atau tanda hubung. Tidak dapat diubah setelah dibuat.' : 'Username tidak dapat diubah.'),
+        App.field('Nama lengkap', fullName),
+        App.field('Jabatan', jobTitle, 'Opsional.')
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var req = isNew
+          ? App.api('users.create', { username: username.value, fullName: fullName.value, jobTitle: jobTitle.value })
+          : App.api('users.update', { id: user.id, fullName: fullName.value, jobTitle: jobTitle.value });
+        App.busy(save, req).then(function (res) {
+          if (isNew) showTemporaryPassword('Akun berhasil dibuat', res.user, res.temporaryPassword);
+          else { App.closeDialog(); App.toast('Perubahan akun disimpan.'); App.render(); }
+        }).catch(function (err) { App.formError(errorBox, err); });
+      });
+      App.dialog({
+        title: isNew ? 'Tambah akun' : 'Ubah akun',
+        description: isNew ? 'Akun baru mendapat role User dan kata sandi sementara.' : null,
+        body: form,
+        actions: [el('button', { class: 'btn', type: 'button', onclick: App.closeDialog }, 'Batal'), save]
+      });
+    }
+
+    function resetPassword(u) {
+      App.confirm({
+        title: 'Reset kata sandi ' + (u.fullName || u.username) + '?',
+        description: 'Kata sandi lama langsung tidak berlaku dan semua sesi akun ini berakhir. Anda akan mendapat kata sandi sementara yang baru.',
+        confirmLabel: 'Reset kata sandi',
+        danger: true,
+        action: function () { return App.api('users.resetPassword', { id: u.id }); }
+      }).then(function (res) { showTemporaryPassword('Kata sandi berhasil di-reset', res.user, res.temporaryPassword); });
+    }
+
+    function toggleStatus(u) {
+      var deactivate = u.status === 'active';
+      App.confirm({
+        title: (deactivate ? 'Nonaktifkan ' : 'Aktifkan ') + (u.fullName || u.username) + '?',
+        description: deactivate
+          ? 'Akun tidak bisa masuk dan sesi yang sedang berjalan langsung berakhir. Data meeting miliknya tetap tersimpan.'
+          : 'Akun bisa masuk lagi dengan kata sandi terakhirnya.',
+        confirmLabel: deactivate ? 'Nonaktifkan' : 'Aktifkan',
+        danger: deactivate,
+        action: function () { return App.api('users.update', { id: u.id, status: deactivate ? 'inactive' : 'active' }); }
+      }).then(function () { App.toast(deactivate ? 'Akun dinonaktifkan.' : 'Akun diaktifkan.'); App.render(); });
+    }
+
+    // ================= Template =================
+    App.pages.templates = function (container, ctx) {
+      return App.api('templates.list').then(function (data) {
+        if (ctx.stale()) return;
+        App.clear(container);
+        var addBtn = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('upload') + '<span>Unggah template</span>' });
+        addBtn.addEventListener('click', templateUploadDialog);
+        container.appendChild(el('div', { class: 'page-head' }, [
+          el('div', {}, [el('h1', {}, 'Template dokumen'), el('p', {}, 'Template DOCX untuk dokumen MoM. Hanya satu template yang aktif dalam satu waktu.')]),
+          addBtn
+        ]));
+        if (!data.items.length) {
+          container.appendChild(App.emptyState('Belum ada template', 'Unggah template DOCX yang biasa dipakai untuk notulen rapat. File disimpan apa adanya.'));
+          return;
+        }
+        var tbody = el('tbody');
+        data.items.forEach(function (t) {
+          var actions = el('div', { class: 'actions' });
+          if (!t.isActive) {
+            var activate = el('button', { class: 'btn btn--sm', type: 'button' }, 'Jadikan aktif');
+            activate.addEventListener('click', function () {
+              App.confirm({
+                title: 'Jadikan "' + t.name + '" template aktif?',
+                description: 'Dokumen MoM berikutnya akan memakai template ini. Template aktif sebelumnya menjadi tidak aktif.',
+                confirmLabel: 'Jadikan aktif',
+                action: function () { return App.api('templates.setActive', { id: t.id }); }
+              }).then(function () { App.toast('Template aktif diperbarui.'); App.render(); });
+            });
+            actions.appendChild(activate);
+          }
+          var edit = el('button', { class: 'btn btn--sm', type: 'button' }, 'Ubah info');
+          edit.addEventListener('click', function () { templateEditDialog(t); });
+          actions.appendChild(edit);
+          tbody.appendChild(el('tr', {}, [
+            el('td', {}, [el('div', { class: 'cell-title' }, t.name), el('div', { class: 'cell-sub' }, t.docxFileName + ' (' + App.fmt.bytes(t.docxSizeBytes) + ')')]),
+            el('td', { 'data-label': 'Judul dokumen' }, t.documentTitle || '-'),
+            el('td', { 'data-label': 'Logo' }, t.hasLogo ? t.logoFileName : 'Belum ada'),
+            el('td', {}, el('span', { class: 'status status--' + (t.isActive ? 'ok' : 'off') }, t.isActive ? 'Aktif' : 'Tidak aktif')),
+            el('td', { 'data-label': 'Diunggah', class: 'num' }, App.fmt.date(t.createdAt) + (t.uploadedBy ? ' oleh ' + t.uploadedBy : '')),
+            el('td', { class: 'right' }, actions)
+          ]));
+        });
+        container.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table table--stack' }, [
+          el('thead', {}, el('tr', {}, ['Template', 'Judul dokumen', 'Logo', 'Status', 'Diunggah', ''].map(function (h) { return el('th', { scope: 'col' }, h); }))),
+          tbody
+        ])));
+      });
+    };
+
+    function readWholeFile(file, maxBytes, label) {
+      if (file.size > maxBytes) return Promise.reject({ message: label + ' maksimal ' + Math.round(maxBytes / 1048576) + ' MB.' });
+      return App.readSliceBase64(file);
+    }
+
+    function templateUploadDialog() {
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var name = el('input', { class: 'input', id: 't-name', maxlength: 120 });
+      var docTitle = el('input', { class: 'input', id: 't-title', maxlength: 200, placeholder: 'Contoh: Notulen Rapat' });
+      var desc = el('textarea', { class: 'textarea', id: 't-desc', maxlength: 500 });
+      var file = el('input', { class: 'input', id: 't-file', type: 'file', accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+      var save = el('button', { class: 'btn btn--primary', type: 'submit', form: 'tpl-form' }, 'Unggah');
+      var form = el('form', { id: 'tpl-form', novalidate: true }, [
+        errorBox,
+        App.field('Nama template', name),
+        App.field('Judul dokumen', docTitle, 'Judul yang akan tercetak di dokumen MoM.'),
+        App.field('Keterangan', desc, 'Opsional.'),
+        App.field('File DOCX', file, 'Maksimal 10 MB. Isi file tidak diubah.')
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var f = file.files && file.files[0];
+        if (!name.value.trim()) return App.formError(errorBox, { message: 'Isi nama template.' });
+        if (!f) return App.formError(errorBox, { message: 'Pilih file DOCX.' });
+        var work = readWholeFile(f, 10 * 1048576, 'File template').then(function (b64) {
+          return App.api('templates.upload', { name: name.value, documentTitle: docTitle.value, description: desc.value, fileName: f.name, data: b64 });
+        });
+        App.busy(save, work).then(function () { App.closeDialog(); App.toast('Template berhasil diunggah.'); App.render(); })
+          .catch(function (err) { App.formError(errorBox, err); });
+      });
+      App.dialog({ title: 'Unggah template', body: form, wide: true, actions: [el('button', { class: 'btn', type: 'button', onclick: App.closeDialog }, 'Batal'), save] });
+    }
+
+    function templateEditDialog(t) {
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var name = el('input', { class: 'input', id: 'te-name', maxlength: 120, value: t.name });
+      var docTitle = el('input', { class: 'input', id: 'te-title', maxlength: 200, value: t.documentTitle || '' });
+      var desc = el('textarea', { class: 'textarea', id: 'te-desc', maxlength: 500 }, t.description || '');
+      var logo = el('input', { class: 'input', id: 'te-logo', type: 'file', accept: '.png,.jpg,.jpeg,image/png,image/jpeg' });
+      var save = el('button', { class: 'btn btn--primary', type: 'submit', form: 'tpl-edit-form' }, 'Simpan perubahan');
+      var form = el('form', { id: 'tpl-edit-form', novalidate: true }, [
+        errorBox,
+        App.field('Nama template', name),
+        App.field('Judul dokumen', docTitle),
+        App.field('Keterangan', desc),
+        App.field('Logo', logo, (t.hasLogo ? 'Logo saat ini: ' + t.logoFileName + '. ' : '') + 'PNG atau JPG, maksimal 2 MB. Kosongkan bila tidak diganti.')
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var work = App.api('templates.update', { id: t.id, name: name.value, documentTitle: docTitle.value, description: desc.value });
+        var f = logo.files && logo.files[0];
+        if (f) {
+          work = work.then(function () { return readWholeFile(f, 2 * 1048576, 'Logo'); })
+            .then(function (b64) { return App.api('templates.uploadLogo', { id: t.id, fileName: f.name, data: b64 }); });
+        }
+        App.busy(save, work).then(function () { App.closeDialog(); App.toast('Template diperbarui.'); App.render(); })
+          .catch(function (err) { App.formError(errorBox, err); });
+      });
+      App.dialog({ title: 'Ubah info template', body: form, wide: true, actions: [el('button', { class: 'btn', type: 'button', onclick: App.closeDialog }, 'Batal'), save] });
+    }
+
+    // ================= Log aktivitas =================
+    var ACTION_LABELS = {
+      'auth.login': 'Masuk', 'auth.logout': 'Keluar', 'auth.login_failed': 'Gagal masuk', 'auth.login_blocked': 'Masuk diblokir sementara',
+      'auth.password_changed': 'Ganti kata sandi', 'auth.password_change_failed': 'Gagal ganti kata sandi',
+      'user.created': 'Membuat akun', 'user.updated': 'Mengubah akun', 'user.activated': 'Mengaktifkan akun',
+      'user.deactivated': 'Menonaktifkan akun', 'user.password_reset': 'Reset kata sandi akun',
+      'meeting.uploaded': 'Mengunggah meeting', 'meeting.downloaded': 'Mengunduh hasil meeting',
+      'template.uploaded': 'Mengunggah template', 'template.updated': 'Mengubah template', 'template.activated': 'Mengaktifkan template',
+      'template.logo_updated': 'Mengganti logo template', 'settings.updated': 'Mengubah pengaturan',
+      'worker.claimed': 'AI Worker mengambil antrean', 'worker.result_uploaded': 'AI Worker mengunggah hasil',
+      'worker.completed': 'AI Worker menyelesaikan proses', 'worker.failed': 'AI Worker gagal memproses',
+      'system.setup': 'Setup sistem', 'system.superadmin_created': 'Superadmin pertama dibuat', 'system.password_reset': 'Reset kata sandi dari editor'
+    };
+    var ACTION_GROUPS = [['', 'Semua aktivitas'], ['auth', 'Masuk dan keluar'], ['user', 'Akun'], ['meeting', 'Meeting'], ['template', 'Template'], ['settings', 'Pengaturan'], ['worker', 'AI Worker'], ['system', 'Sistem']];
+    var logState = { action: '', dateFrom: '', dateTo: '', offset: 0 };
+
+    function describe(row) {
+      var d = row.details || {};
+      var parts = [];
+      if (d.targetUsername) parts.push('Akun @' + d.targetUsername);
+      if (d.newUsername) parts.push('Akun @' + d.newUsername);
+      if (d.fields) parts.push('Kolom: ' + d.fields.join(', '));
+      if (d.key) parts.push(d.key + ': ' + d.from + ' menjadi ' + d.to);
+      if (d.name) parts.push(d.name);
+      if (d.kind) parts.push(d.kind === 'mom' ? 'Dokumen MoM' : 'Transkrip');
+      if (d.reason) parts.push({ wrong_password: 'Kata sandi salah', unknown_user: 'Username tidak terdaftar', inactive_account: 'Akun nonaktif', wrong_current_password: 'Kata sandi saat ini salah' }[d.reason] || d.reason);
+      if (d.retryAfterMinutes) parts.push('Coba lagi dalam ' + d.retryAfterMinutes + ' menit');
+      if (row.targetType === 'meeting' && row.targetId) parts.push(row.targetId);
+      return parts.join('. ') || '-';
+    }
+
+    App.pages.logs = function (container, ctx) {
+      var results = el('div');
+      var action = el('select', { class: 'select', id: 'l-action' }, ACTION_GROUPS.map(function (g) { return el('option', { value: g[0], selected: g[0] === logState.action }, g[1]); }));
+      var from = el('input', { class: 'input', id: 'l-from', type: 'date', value: logState.dateFrom });
+      var to = el('input', { class: 'input', id: 'l-to', type: 'date', value: logState.dateTo });
+
+      function load() {
+        App.clear(results).appendChild(App.skeleton(8));
+        App.layout.setProgress(true);
+        return App.api('logs.list', { action: logState.action, dateFrom: logState.dateFrom, dateTo: logState.dateTo, offset: logState.offset, limit: 50 })
+          .then(function (data) {
+            if (ctx.stale()) return;
+            App.clear(results);
+            if (!data.total) { results.appendChild(App.emptyState('Tidak ada aktivitas', 'Belum ada aktivitas yang cocok dengan filter ini.')); return; }
+            var tbody = el('tbody');
+            data.items.forEach(function (r) {
+              tbody.appendChild(el('tr', {}, [
+                el('td', { class: 'num' }, App.fmt.dateTime(r.timestamp)),
+                el('td', {}, el('div', { class: 'cell-title' }, ACTION_LABELS[r.action] || r.action)),
+                el('td', { 'data-label': 'Pengguna' }, r.username || '-'),
+                el('td', {}, el('span', { class: 'status status--' + (r.status === 'success' ? 'ok' : 'danger') }, r.status === 'success' ? 'Berhasil' : 'Gagal')),
+                el('td', { 'data-label': 'Detail', class: 'muted' }, describe(r))
+              ]));
+            });
+            results.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table table--stack' }, [
+              el('thead', {}, el('tr', {}, ['Waktu', 'Aktivitas', 'Pengguna', 'Status', 'Detail'].map(function (h) { return el('th', { scope: 'col' }, h); }))),
+              tbody
+            ])));
+            results.appendChild(App.pager(data, function (offset) { logState.offset = offset; load(); }));
+          })
+          .catch(function (err) { if (!ctx.stale()) App.clear(results).appendChild(App.errorState(err, load)); })
+          .then(function () { App.layout.setProgress(false); });
+      }
+
+      [action, from, to].forEach(function (input) {
+        input.addEventListener('change', function () {
+          logState.action = action.value; logState.dateFrom = from.value; logState.dateTo = to.value; logState.offset = 0;
+          load();
+        });
+      });
+
+      App.clear(container);
+      container.appendChild(el('div', { class: 'page-head' }, el('div', {}, [el('h1', {}, 'Log aktivitas'), el('p', {}, 'Catatan aktivitas pengguna dan sistem. Kata sandi dan isi meeting tidak pernah dicatat.')])));
+      container.appendChild(el('div', { class: 'filters' }, [
+        el('div', { class: 'field' }, [el('label', { for: 'l-action' }, 'Aktivitas'), action]),
+        el('div', { class: 'field' }, [el('label', { for: 'l-from' }, 'Dari tanggal'), from]),
+        el('div', { class: 'field' }, [el('label', { for: 'l-to' }, 'Sampai tanggal'), to])
+      ]));
+      container.appendChild(results);
+      return load();
+    };
+
+    // ================= Profil =================
+    var SETTING_LABELS = {
+      recording_retention_days: ['Masa simpan rekaman', 'hari'],
+      max_upload_mb: ['Batas ukuran rekaman', 'MB'],
+      worker_offline_after_minutes: ['AI Worker dianggap offline setelah', 'menit']
+    };
+
+    function settingsSection() {
+      var section = el('section', { class: 'section' }, [el('h2', { style: 'margin-bottom:8px' }, 'Pengaturan sistem'), el('p', { class: 'muted', style: 'margin-bottom:20px' }, 'Hanya Superadmin yang dapat mengubah. Setiap perubahan tercatat di log.')]);
+      var body = el('div', {}, App.skeleton(3));
+      section.appendChild(body);
+      App.api('settings.list').then(function (data) {
+        App.clear(body);
+        data.settings.forEach(function (s) {
+          var meta = SETTING_LABELS[s.key] || [s.key, ''];
+          var input = el('input', { class: 'input num', id: 'set-' + s.key, type: 'number', min: s.min, max: s.max, value: s.value, style: 'max-width:140px' });
+          var save = el('button', { class: 'btn', type: 'submit' }, 'Simpan');
+          var form = el('form', { class: 'filters', novalidate: true }, [
+            el('div', { class: 'field' }, [el('label', { for: 'set-' + s.key }, meta[0] + ' (' + meta[1] + ')'), input]),
+            save
+          ]);
+          form.addEventListener('submit', function (e) {
+            e.preventDefault();
+            App.busy(save, App.api('settings.update', { key: s.key, value: input.value }))
+              .then(function () { App.toast('Pengaturan disimpan.'); })
+              .catch(function (err) { App.toast(err.message, 'error'); });
+          });
+          body.appendChild(form);
+        });
+      }).catch(function (err) { App.clear(body).appendChild(App.errorState(err)); });
+      return section;
+    }
+
+    App.pages.profile = function (container) {
+      var u = App.session.user;
+      App.clear(container);
+      container.appendChild(el('div', { class: 'page-head' }, [
+        el('div', {}, [el('h1', {}, 'Profil'), el('p', {}, 'Informasi akun Anda. Nama dan jabatan diubah oleh Superadmin.')]),
+        el('button', { class: 'btn', type: 'button', onclick: App.logout, html: App.icon('logout') + '<span>Keluar</span>' })
+      ]));
+      var dl = el('dl', { class: 'dl', style: 'max-width:640px' });
+      [['Nama', u.fullName], ['Username', u.username], ['Jabatan', u.jobTitle], ['Role', u.role === 'superadmin' ? 'Superadmin' : 'User'], ['Akun dibuat', App.fmt.dateTime(u.createdAt)]]
+        .forEach(function (r) { dl.appendChild(el('dt', {}, r[0])); dl.appendChild(el('dd', {}, r[1] || '-')); });
+      container.appendChild(dl);
+      container.appendChild(el('section', { class: 'section', style: 'max-width:420px' }, [el('h2', { style: 'margin-bottom:20px' }, 'Ganti kata sandi'), App.changePasswordForm()]));
+      if (App.isSuperadmin()) container.appendChild(settingsSection());
+      return Promise.resolve();
+    };
+  })();
+</script>

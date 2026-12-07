@@ -1,0 +1,105 @@
+<script>
+  /** Alur utama: preloader, login, render halaman berdasarkan hash URL. */
+  (function () {
+    var el = App.el;
+    var ADMIN_ROUTES = { templates: true, users: true, logs: true };
+
+    function hidePreloader() {
+      var p = document.getElementById('preloader');
+      if (!p || p.classList.contains('is-done')) return;
+      p.classList.add('is-done');
+      setTimeout(function () { p.remove(); }, 250);
+    }
+
+    App.startSession = function (token, user) {
+      App.session.token = token;
+      App.session.user = user;
+      if (user.mustChangePassword) App.pages.forceChangePassword();
+      else App.enterApp();
+    };
+
+    App.enterApp = function () {
+      document.getElementById('app').hidden = false;
+      App.layout.mount();
+      if (!location.hash || location.hash === '#/' || location.hash === '#') history.replaceState(null, '', '#/dashboard');
+      App.render();
+    };
+
+    App.logout = function () {
+      var token = App.session.token;
+      App.session.token = null;
+      App.session.user = null;
+      App.closeDialog();
+      // Akun berikutnya yang masuk mulai dari dashboard, bukan halaman terakhir akun ini.
+      history.replaceState(null, '', '#/dashboard');
+      // Token dikirim langsung karena App.session sudah dikosongkan lebih dulu.
+      if (token) google.script.run.withFailureHandler(function () {}).api({ action: 'auth.logout', token: token, payload: {} });
+      App.pages.login('Anda sudah keluar.');
+    };
+
+    App.onSessionLost = function (message) {
+      if (!App.session.token) return;
+      App.session.token = null;
+      App.session.user = null;
+      App.closeDialog();
+      App.pages.login(message);
+    };
+
+    /** Render halaman sesuai hash. Respons lama diabaikan bila user sudah pindah halaman. */
+    App.render = function () {
+      if (!App.session.token || !App.layout.content) return;
+      var route = App.parseRoute();
+      var page = App.pages[route.name] && ['login', 'forceChangePassword', 'notReady'].indexOf(route.name) === -1 ? route.name : null;
+      var container = App.layout.content;
+      var seq = ++App.routeSeq;
+      var ctx = { param: route.param, stale: function () { return seq !== App.routeSeq; } };
+
+      App.layout.setActive(route.name);
+      App.closeDialog();
+      if (!page) {
+        App.clear(container).appendChild(App.emptyState('Halaman tidak ditemukan', 'Alamat yang Anda buka tidak tersedia.', el('a', { class: 'btn', href: '#/dashboard' }, 'Kembali ke dashboard')));
+        return;
+      }
+      if (ADMIN_ROUTES[page] && !App.isSuperadmin()) {
+        // Hanya tampilan. Server tetap menolak aksi Superadmin dari akun User.
+        App.clear(container).appendChild(App.emptyState('Tidak ada akses', 'Halaman ini hanya untuk Superadmin.', el('a', { class: 'btn', href: '#/dashboard' }, 'Kembali ke dashboard')));
+        return;
+      }
+
+      App.clear(container).appendChild(App.skeleton(6));
+      App.layout.setProgress(true);
+      window.scrollTo(0, 0);
+      var titleNames = { dashboard: 'Dashboard', meetings: 'Riwayat meeting', meeting: 'Detail meeting', templates: 'Template', users: 'Akun pengguna', logs: 'Log aktivitas', profile: 'Profil' };
+      document.title = (titleNames[page] || 'Gaspi') + ' | Gaspi Meeting Notes';
+
+      Promise.resolve()
+        .then(function () { return App.pages[page](container, ctx); })
+        .catch(function (err) {
+          if (ctx.stale() || !App.session.token) return;
+          App.clear(container).appendChild(App.errorState(err, App.render));
+        })
+        .then(function () { if (!ctx.stale()) App.layout.setProgress(false); });
+    };
+
+    window.addEventListener('hashchange', App.render);
+
+    /** Boot: cek kesiapan server, lalu tampilkan halaman masuk. Preloader hilang saat itu juga. */
+    function boot() {
+      document.getElementById('preloader-text').textContent = 'Menghubungkan ke server';
+      App.api('app.config')
+        .then(function (cfg) {
+          App.config = cfg;
+          if (!cfg.ready) App.pages.notReady();
+          else App.pages.login();
+          hidePreloader();
+        })
+        .catch(function (err) {
+          var text = document.getElementById('preloader-text');
+          text.textContent = err.message;
+          var retry = el('button', { class: 'btn', type: 'button', onclick: function () { retry.remove(); boot(); } }, 'Coba lagi');
+          text.parentNode.appendChild(retry);
+        });
+    }
+    boot();
+  })();
+</script>

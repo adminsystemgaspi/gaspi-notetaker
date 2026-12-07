@@ -1,0 +1,149 @@
+<script>
+  /**
+   * Inti frontend: pemanggilan API, penyimpanan sesi di memori, router, dan helper DOM.
+   *
+   * Token sesi HANYA disimpan di variabel memori (App.session). Tidak di localStorage,
+   * sessionStorage, atau cookie. Konsekuensinya, me-refresh halaman berarti masuk lagi.
+   */
+  var App = window.App = {
+    session: { token: null, user: null },
+    config: null,
+    pages: {},
+    routeSeq: 0
+  };
+
+  /** Panggil server: App.api('meetings.list', {...}) -> Promise data, atau reject {code, message}. */
+  App.api = function (action, payload) {
+    return new Promise(function (resolve, reject) {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (res && res.ok) return resolve(res.data);
+          var error = (res && res.error) || { code: 'internal_error', message: 'Terjadi kesalahan pada server.' };
+          if (error.code === 'unauthenticated' && action !== 'auth.login') App.onSessionLost(error.message);
+          reject(error);
+        })
+        .withFailureHandler(function () {
+          reject({ code: 'network_error', message: 'Tidak dapat terhubung ke server. Periksa koneksi internet lalu coba lagi.' });
+        })
+        .api({ action: action, token: App.session.token, payload: payload || {} });
+    });
+  };
+
+  App.isSuperadmin = function () {
+    return !!(App.session.user && App.session.user.role === 'superadmin');
+  };
+
+  /**
+   * Pembuat elemen DOM. Teks selalu lewat textContent sehingga data dari server
+   * tidak pernah dieksekusi sebagai HTML (mencegah XSS).
+   *   App.el('a', {href: '#', class: 'x', onclick: fn}, ['teks', childNode])
+   */
+  App.el = function (tag, attrs, children) {
+    var node = document.createElement(tag);
+    attrs = attrs || {};
+    Object.keys(attrs).forEach(function (key) {
+      var value = attrs[key];
+      if (value === null || value === undefined || value === false) return;
+      if (key.indexOf('on') === 0 && typeof value === 'function') node.addEventListener(key.slice(2), value);
+      else if (key === 'class') node.className = value;
+      else if (key === 'html') node.innerHTML = value; // hanya untuk ikon SVG statis milik aplikasi
+      else if (value === true) node.setAttribute(key, '');
+      else node.setAttribute(key, String(value));
+    });
+    [].concat(children === undefined ? [] : children).forEach(function (child) {
+      if (child === null || child === undefined || child === false) return;
+      node.appendChild(typeof child === 'string' || typeof child === 'number' ? document.createTextNode(String(child)) : child);
+    });
+    return node;
+  };
+
+  App.clear = function (node) { while (node.firstChild) node.removeChild(node.firstChild); return node; };
+
+  // ---------- Format ----------
+  var TZ = 'Asia/Jakarta';
+  App.fmt = {
+    date: function (iso) {
+      if (!iso) return '';
+      var d = iso.length === 10 ? new Date(iso + 'T00:00:00+07:00') : new Date(iso);
+      if (isNaN(d)) return '';
+      return new Intl.DateTimeFormat('id-ID', { timeZone: TZ, day: 'numeric', month: 'short', year: 'numeric' }).format(d);
+    },
+    dateTime: function (iso) {
+      if (!iso) return '';
+      var d = new Date(iso);
+      if (isNaN(d)) return '';
+      return new Intl.DateTimeFormat('id-ID', { timeZone: TZ, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d) + ' WIB';
+    },
+    relative: function (iso) {
+      if (!iso) return '';
+      var diff = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+      if (diff < 1) return 'baru saja';
+      if (diff < 60) return diff + ' menit lalu';
+      if (diff < 1440) return Math.floor(diff / 60) + ' jam lalu';
+      return App.fmt.dateTime(iso);
+    },
+    bytes: function (n) {
+      n = Number(n) || 0;
+      if (n < 1024) return n + ' B';
+      if (n < 1048576) return (n / 1024).toFixed(0) + ' KB';
+      if (n < 1073741824) return (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
+      return (n / 1073741824).toFixed(2).replace('.', ',') + ' GB';
+    },
+    todayIso: function () {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+    }
+  };
+
+  /** Label status meeting dalam bahasa Indonesia + kelas warna titik. */
+  App.meetingStatus = {
+    queued: ['Dalam antrean', 'warn'],
+    preprocessing: ['Menyiapkan audio', 'progress'],
+    transcribing: ['Membuat transkrip', 'progress'],
+    diarizing: ['Mengenali pembicara', 'progress'],
+    summarizing: ['Menyusun ringkasan', 'progress'],
+    awaiting_review: ['Menunggu review', 'warn'],
+    generating_document: ['Membuat dokumen', 'progress'],
+    completed: ['Selesai', 'ok'],
+    failed: ['Gagal', 'danger']
+  };
+
+  App.statusEl = function (status) {
+    var s = App.meetingStatus[status] || [status || 'Tidak diketahui', 'off'];
+    return App.el('span', { class: 'status status--' + s[1] }, s[0]);
+  };
+
+  // ---------- Router berbasis hash ----------
+  App.parseRoute = function () {
+    var hash = (location.hash || '').replace(/^#\/?/, '');
+    var parts = hash.split('/').filter(Boolean);
+    return { name: parts[0] || 'dashboard', param: parts[1] ? decodeURIComponent(parts[1]) : null };
+  };
+
+  App.go = function (path) {
+    if (location.hash === '#/' + path) App.render();
+    else location.hash = '#/' + path;
+  };
+
+  /** File base64 -> unduhan di browser. */
+  App.downloadBase64 = function (file) {
+    var bin = atob(file.base64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var url = URL.createObjectURL(new Blob([bytes], { type: file.mimeType || 'application/octet-stream' }));
+    var a = App.el('a', { href: url, download: file.fileName });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  };
+
+  /** Baca sebagian File sebagai base64 (tanpa prefix data URL). */
+  App.readSliceBase64 = function (blob) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result).split(',')[1] || ''); };
+      reader.onerror = function () { reject({ code: 'read_error', message: 'File tidak dapat dibaca dari perangkat.' }); };
+      reader.readAsDataURL(blob);
+    });
+  };
+</script>

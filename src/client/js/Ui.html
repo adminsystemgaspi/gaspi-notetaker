@@ -1,0 +1,177 @@
+<script>
+  /** Komponen UI kecil yang dipakai ulang di semua halaman. */
+  (function () {
+    var el = App.el;
+
+    // Ikon garis gaya Lucide (24x24, stroke 2). Hanya dipakai di navigasi dan tombol utama.
+    var PATHS = {
+      dashboard: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+      history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
+      upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+      template: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>',
+      users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M16 3.1a4 4 0 0 1 0 7.8"/>',
+      logs: '<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/>',
+      profile: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+      logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+      menu: '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>',
+      close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+      download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+      eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+      eyeOff: '<path d="M10.7 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 3.1"/><path d="M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="m2 2 20 20"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+      back: '<path d="m15 18-6-6 6-6"/>'
+    };
+    App.icon = function (name) {
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + PATHS[name] + '</svg>';
+    };
+
+    App.toast = function (message, kind) {
+      var region = document.getElementById('toast-region');
+      var t = el('div', { class: 'toast' + (kind === 'error' ? ' toast--error' : ''), role: kind === 'error' ? 'alert' : 'status' }, message);
+      region.appendChild(t);
+      setTimeout(function () { t.remove(); }, kind === 'error' ? 6000 : 3500);
+    };
+
+    /** Tombol dengan status sibuk: App.busy(btn, promise). */
+    App.busy = function (button, promise) {
+      button.classList.add('is-busy');
+      button.disabled = true;
+      return promise.then(function (v) {
+        button.classList.remove('is-busy'); button.disabled = false; return v;
+      }, function (e) {
+        button.classList.remove('is-busy'); button.disabled = false; throw e;
+      });
+    };
+
+    // ---------- State konten ----------
+    App.skeleton = function (lines) {
+      var wrap = el('div', { 'aria-busy': 'true', 'aria-label': 'Memuat data' }, [el('span', { class: 'skeleton skeleton--title' })]);
+      for (var i = 0; i < (lines || 5); i++) wrap.appendChild(el('span', { class: 'skeleton', style: 'width:' + (60 + ((i * 17) % 40)) + '%' }));
+      return wrap;
+    };
+
+    App.emptyState = function (title, text, action) {
+      return el('div', { class: 'empty' }, [el('h3', {}, title), el('p', {}, text), action || null]);
+    };
+
+    App.errorState = function (error, retry) {
+      return el('div', { class: 'error-state', role: 'alert' }, [
+        el('h3', {}, 'Data belum bisa dimuat'),
+        el('p', {}, (error && error.message) || 'Terjadi kesalahan.'),
+        retry ? el('button', { class: 'btn', type: 'button', onclick: retry }, 'Coba lagi') : null
+      ]);
+    };
+
+    App.formError = function (container, error) {
+      App.clear(container);
+      if (!error) { container.hidden = true; return; }
+      container.hidden = false;
+      container.appendChild(document.createTextNode(error.message || String(error)));
+    };
+
+    // ---------- Dialog ----------
+    var openDialog = null;
+
+    App.closeDialog = function () {
+      if (!openDialog) return;
+      var d = openDialog;
+      openDialog = null;
+      d.backdrop.remove();
+      document.removeEventListener('keydown', d.onKey);
+      if (d.returnFocus && d.returnFocus.focus) d.returnFocus.focus();
+    };
+
+    /**
+     * Dialog umum. options: {title, description, body (Node), actions: [Node], wide, onClose}
+     * Fokus dikunci di dalam dialog; Esc menutup.
+     */
+    App.dialog = function (options) {
+      App.closeDialog();
+      var titleId = 'dlg-' + Date.now();
+      var dialog = el('div', { class: 'dialog' + (options.wide ? ' dialog--wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId }, [
+        el('h2', { id: titleId }, options.title),
+        options.description ? el('p', { class: 'dialog__desc' }, options.description) : null,
+        options.body || null,
+        options.actions ? el('div', { class: 'dialog__actions' }, options.actions) : null
+      ]);
+      var backdrop = el('div', { class: 'dialog-backdrop' }, dialog);
+      backdrop.addEventListener('mousedown', function (e) { if (e.target === backdrop && !options.persistent) App.closeDialog(); });
+      var onKey = function (e) {
+        if (e.key === 'Escape' && !options.persistent) App.closeDialog();
+        if (e.key === 'Tab') {
+          var f = dialog.querySelectorAll('button:not([disabled]), input, select, textarea, a[href]');
+          if (!f.length) return;
+          if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+          else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+        }
+      };
+      document.addEventListener('keydown', onKey);
+      document.body.appendChild(backdrop);
+      openDialog = { backdrop: backdrop, onKey: onKey, returnFocus: document.activeElement };
+      var first = dialog.querySelector('input, select, textarea, .dialog__actions .btn--primary, .dialog__actions .btn--danger-solid, .dialog__actions button');
+      if (first) first.focus();
+      return dialog;
+    };
+
+    /**
+     * Konfirmasi tindakan penting. Mengembalikan Promise yang resolve bila dikonfirmasi.
+     * options: {title, description, confirmLabel, danger, action: () => Promise}
+     */
+    App.confirm = function (options) {
+      return new Promise(function (resolve) {
+        var errorBox = el('div', { class: 'form-error', hidden: true, role: 'alert' });
+        var cancel = el('button', { class: 'btn', type: 'button', onclick: App.closeDialog }, 'Batal');
+        var ok = el('button', { class: 'btn ' + (options.danger ? 'btn--danger-solid' : 'btn--primary'), type: 'button' }, options.confirmLabel);
+        ok.addEventListener('click', function () {
+          var work = options.action ? options.action() : Promise.resolve();
+          App.busy(ok, work).then(function (v) { App.closeDialog(); resolve(v); }, function (e) { App.formError(errorBox, e); });
+        });
+        App.dialog({ title: options.title, description: options.description, body: errorBox, actions: [cancel, ok] });
+      });
+    };
+
+    /** Input kata sandi dengan tombol tampilkan/sembunyikan. */
+    App.passwordInput = function (id, autocomplete) {
+      var input = el('input', { class: 'input', id: id, name: id, type: 'password', autocomplete: autocomplete || 'current-password', required: true, maxlength: 128 });
+      var toggle = el('button', { class: 'btn btn--ghost btn--icon', type: 'button', 'aria-label': 'Tampilkan kata sandi', html: App.icon('eye') });
+      toggle.addEventListener('click', function () {
+        var show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        toggle.innerHTML = App.icon(show ? 'eyeOff' : 'eye');
+        toggle.setAttribute('aria-label', show ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi');
+      });
+      return { wrap: el('div', { class: 'input-group' }, [input, toggle]), input: input };
+    };
+
+    App.field = function (label, control, hint, id) {
+      return el('div', { class: 'field' }, [
+        el('label', { for: id || (control.id || (control.querySelector && control.querySelector('input') ? control.querySelector('input').id : '')) }, label),
+        control,
+        hint ? el('span', { class: 'hint' }, hint) : null
+      ]);
+    };
+
+    /** Kotak berisi kata sandi sementara + tombol salin. Ditampilkan sekali. */
+    App.secretBox = function (value) {
+      var copy = el('button', { class: 'btn btn--sm', type: 'button' }, 'Salin');
+      copy.addEventListener('click', function () {
+        var done = function () { copy.textContent = 'Tersalin'; };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(value).then(done, function () { App.toast('Salin manual kata sandi di atas.', 'error'); });
+        } else {
+          App.toast('Salin manual kata sandi di atas.', 'error');
+        }
+      });
+      return el('div', { class: 'secret-box' }, [el('span', {}, value), copy]);
+    };
+
+    App.pager = function (data, onPage) {
+      var from = data.total ? data.offset + 1 : 0;
+      var to = Math.min(data.offset + data.items.length, data.total);
+      var prev = el('button', { class: 'btn btn--sm', type: 'button', disabled: data.offset === 0 }, 'Sebelumnya');
+      var next = el('button', { class: 'btn btn--sm', type: 'button', disabled: to >= data.total }, 'Berikutnya');
+      prev.addEventListener('click', function () { onPage(Math.max(0, data.offset - data.limit)); });
+      next.addEventListener('click', function () { onPage(data.offset + data.limit); });
+      return el('div', { class: 'pager' }, [el('span', { class: 'num' }, from + ' sampai ' + to + ' dari ' + data.total), el('div', { class: 'actions' }, [prev, next])]);
+    };
+  })();
+</script>

@@ -1,0 +1,88 @@
+'use strict';
+/**
+ * Server pengembangan lokal: menjalankan kode server Apps Script yang SAMA di atas
+ * tiruan Sheets/Drive di memori, dan menyajikan halaman client dengan google.script.run
+ * tiruan. Untuk mencoba UI tanpa deploy. Data hilang saat server dimatikan.
+ *
+ *   npm run dev        lalu buka http://localhost:8080
+ *
+ * Tidak dipakai di production dan tidak ikut di-push ke Apps Script.
+ */
+const http = require('http');
+const crypto = require('crypto');
+const { createMock } = require('../../tests/helpers/gas-mock');
+
+const PORT = Number(process.env.PORT || 8080);
+const m = createMock();
+m.gas.setup();
+
+// Kata sandi Superadmin lokal dibuat acak setiap kali server dijalankan.
+const adminPassword = process.env.DEV_ADMIN_PASSWORD || ('Dev' + crypto.randomBytes(6).toString('hex') + '9');
+m.state.properties.BOOTSTRAP_SUPERADMIN_USERNAME = 'admin';
+m.state.properties.BOOTSTRAP_SUPERADMIN_PASSWORD = adminPassword;
+m.state.properties.BOOTSTRAP_SUPERADMIN_FULL_NAME = 'Superadmin Lokal';
+const boot = m.gas.createFirstSuperadmin();
+if (!boot.ok) {
+  console.error('Gagal membuat Superadmin lokal: ' + boot.message);
+  process.exit(1);
+}
+
+const SHIM = `<script>
+  // google.script.run tiruan: meneruskan panggilan ke server lokal lewat fetch.
+  (function () {
+    function runner(ok, fail) {
+      return {
+        withSuccessHandler: function (fn) { return runner(fn, fail); },
+        withFailureHandler: function (fn) { return runner(ok, fn); },
+        api: function (req) {
+          fetch('/__api', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req) })
+            .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+            .then(function (d) { ok && ok(d); }, function (e) { fail && fail(e); });
+        }
+      };
+    }
+    window.google = { script: { run: runner(null, null) } };
+  })();
+</script>`;
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+http.createServer(async (req, res) => {
+  try {
+    if (req.method === 'GET' && (req.url === '/' || req.url.startsWith('/?'))) {
+      const html = m.gas.doGet().getContent().replace('<head>', '<head><meta name="viewport" content="width=device-width, initial-scale=1">' + SHIM);
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(html);
+    }
+    if (req.method === 'POST' && req.url === '/__api') {
+      const body = JSON.parse(await readBody(req));
+      const delay = Number(process.env.DEV_LATENCY_MS || 0);
+      if (delay) await new Promise((r) => setTimeout(r, delay));
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(m.gas.api(body)));
+    }
+    if (req.method === 'POST' && req.url === '/exec') {
+      // Sama dengan doPost di Web App: untuk mencoba AI Worker secara lokal.
+      const out = m.gas.doPost({ postData: { contents: await readBody(req) } });
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(out.getContent());
+    }
+    res.writeHead(404); res.end('Not found');
+  } catch (e) {
+    console.error(e);
+    res.writeHead(500); res.end('Internal error');
+  }
+}).listen(PORT, () => {
+  console.log(`Gaspi dev server: http://localhost:${PORT}`);
+  console.log(`Masuk dengan username "admin" dan kata sandi: ${adminPassword}`);
+  console.log(`WORKER_API_KEY lokal: ${m.state.properties.WORKER_API_KEY}`);
+});
+
+module.exports = { mock: m, adminPassword };

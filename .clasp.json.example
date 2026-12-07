@@ -1,0 +1,5 @@
+{
+  "scriptId": "GANTI_DENGAN_SCRIPT_ID_ANDA",
+  "rootDir": "src",
+  "filePushOrder": ["src/server/Config.js", "src/server/Util.js"]
+}

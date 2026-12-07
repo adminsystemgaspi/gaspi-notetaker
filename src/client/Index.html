@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <base target="_top">
+    <meta charset="utf-8">
+    <!-- General Sans dari Fontshare (Indian Type Foundry), lisensi ITF Free Font License. -->
+    <link rel="preconnect" href="https://api.fontshare.com" crossorigin>
+    <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=general-sans@400,500,600&display=swap">
+    <?!= include_('client/css/Base'); ?>
+    <?!= include_('client/css/Components'); ?>
+  </head>
+  <body>
+    <div id="preloader" class="preloader" role="status" aria-live="polite">
+      <div class="preloader__mark" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+      <p class="preloader__name">Gaspi Meeting Notes</p>
+      <p class="preloader__text" id="preloader-text">Menyiapkan aplikasi</p>
+    </div>
+
+    <div id="app" hidden></div>
+    <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+    <?!= include_('client/js/Core'); ?>
+    <?!= include_('client/js/Ui'); ?>
+    <?!= include_('client/js/Layout'); ?>
+    <?!= include_('client/js/PageAuth'); ?>
+    <?!= include_('client/js/PageDashboard'); ?>
+    <?!= include_('client/js/PageMeetings'); ?>
+    <?!= include_('client/js/PageAdmin'); ?>
+    <?!= include_('client/js/Main'); ?>
+  </body>
+</html>

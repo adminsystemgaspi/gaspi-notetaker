@@ -1,0 +1,127 @@
+<script>
+  /** Riwayat meeting dan detail meeting. */
+  (function () {
+    var el = App.el;
+    var listState = { q: '', statusGroup: '', offset: 0 };
+
+    App.pages.meetings = function (container, ctx) {
+      var showOwner = App.isSuperadmin();
+      var results = el('div');
+      var search = el('input', { class: 'input', id: 'm-search', type: 'search', placeholder: 'Judul atau Meeting ID', value: listState.q, maxlength: 100 });
+      var group = el('select', { class: 'select', id: 'm-status' }, [
+        ['', 'Semua status'], ['active', 'Dalam proses'], ['completed', 'Selesai'], ['failed', 'Gagal']
+      ].map(function (o) { return el('option', { value: o[0], selected: o[0] === listState.statusGroup }, o[1]); }));
+      var uploadBtn = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('upload') + '<span>Unggah rekaman</span>' });
+      uploadBtn.addEventListener('click', function () { App.openUpload(); });
+
+      function load() {
+        App.clear(results).appendChild(App.skeleton(6));
+        App.layout.setProgress(true);
+        return App.api('meetings.list', { q: listState.q, statusGroup: listState.statusGroup, offset: listState.offset, limit: 20 })
+          .then(function (data) {
+            if (ctx.stale()) return;
+            App.clear(results);
+            if (!data.total) {
+              var filtered = listState.q || listState.statusGroup;
+              results.appendChild(filtered
+                ? App.emptyState('Tidak ada meeting yang cocok', 'Ubah kata kunci atau filter status.')
+                : App.emptyState('Belum ada meeting', 'Unggah rekaman untuk membuat MoM pertama.', null));
+              return;
+            }
+            results.appendChild(meetingHistoryTable(data.items, showOwner));
+            results.appendChild(App.pager(data, function (offset) { listState.offset = offset; load(); }));
+          })
+          .catch(function (err) { if (!ctx.stale()) App.clear(results).appendChild(App.errorState(err, load)); })
+          .then(function () { App.layout.setProgress(false); });
+      }
+
+      var timer;
+      search.addEventListener('input', function () {
+        clearTimeout(timer);
+        timer = setTimeout(function () { listState.q = search.value.trim(); listState.offset = 0; load(); }, 350);
+      });
+      group.addEventListener('change', function () { listState.statusGroup = group.value; listState.offset = 0; load(); });
+
+      App.clear(container);
+      container.appendChild(el('div', { class: 'page-head' }, [
+        el('div', {}, [el('h1', {}, 'Riwayat meeting'), el('p', {}, showOwner ? 'Semua meeting dari seluruh pengguna.' : 'Meeting yang Anda unggah.')]),
+        uploadBtn
+      ]));
+      container.appendChild(el('div', { class: 'filters' }, [
+        el('div', { class: 'field field--grow' }, [el('label', { for: 'm-search' }, 'Cari'), search]),
+        el('div', { class: 'field' }, [el('label', { for: 'm-status' }, 'Status'), group])
+      ]));
+      container.appendChild(results);
+      return load();
+    };
+
+    function fileCell(m, kind, available) {
+      if (!available) return el('span', { class: 'muted' }, 'Belum ada');
+      var btn = el('button', { class: 'btn btn--sm', type: 'button', html: App.icon('download') + '<span>' + (kind === 'mom' ? 'MoM' : 'Transkrip') + '</span>' });
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        App.busy(btn, App.api('meetings.download', { meetingId: m.id, kind: kind }))
+          .then(App.downloadBase64)
+          .catch(function (err) { App.toast(err.message, 'error'); });
+      });
+      return btn;
+    }
+
+    function meetingHistoryTable(items, showOwner) {
+      var head = ['Meeting', 'Tanggal', 'Diunggah', showOwner ? 'Pengunggah' : null, 'Status', 'Transkrip', 'MoM'].filter(Boolean);
+      var tbody = el('tbody');
+      items.forEach(function (m) {
+        var row = el('tr', { class: 'is-link', tabindex: '0' }, [
+          el('td', {}, [el('div', { class: 'cell-title' }, m.title), el('div', { class: 'cell-sub' }, m.id)]),
+          el('td', { 'data-label': 'Tanggal', class: 'num' }, App.fmt.date(m.meetingDate)),
+          el('td', { 'data-label': 'Diunggah', class: 'num' }, App.fmt.dateTime(m.uploadedAt)),
+          showOwner ? el('td', { 'data-label': 'Pengunggah' }, m.ownerName) : null,
+          el('td', {}, App.statusEl(m.status)),
+          el('td', {}, fileCell(m, 'transcript', m.hasTranscript)),
+          el('td', {}, fileCell(m, 'mom', m.hasMom))
+        ]);
+        var open = function () { App.go('meeting/' + encodeURIComponent(m.id)); };
+        row.addEventListener('click', open);
+        row.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target === row) open(); });
+        tbody.appendChild(row);
+      });
+      return el('div', { class: 'table-wrap' }, el('table', { class: 'table table--stack' }, [
+        el('thead', {}, el('tr', {}, head.map(function (h) { return el('th', { scope: 'col' }, h); }))),
+        tbody
+      ]));
+    }
+
+    var QUEUE_LABEL = { pending: 'Menunggu AI Worker', claimed: 'Sedang dikerjakan AI Worker', done: 'Selesai diproses', failed: 'Gagal diproses' };
+
+    App.pages.meeting = function (container, ctx) {
+      return App.api('meetings.get', { id: ctx.param }).then(function (m) {
+        if (ctx.stale()) return;
+        App.clear(container);
+        container.appendChild(el('a', { href: '#/meetings', class: 'btn btn--ghost btn--sm', style: 'margin-left:-12px;margin-bottom:16px', html: App.icon('back') + '<span>Riwayat meeting</span>' }));
+        container.appendChild(el('div', { class: 'page-head' }, [
+          el('div', {}, [el('h1', {}, m.title), el('p', {}, [App.statusEl(m.status)])]),
+          el('div', { class: 'actions' }, [fileCell(m, 'transcript', m.hasTranscript), fileCell(m, 'mom', m.hasMom)])
+        ]));
+
+        if (m.status === 'failed' && m.errorMessage) {
+          container.appendChild(el('div', { class: 'form-error', role: 'alert' }, 'Proses gagal: ' + m.errorMessage));
+        }
+
+        var rows = [
+          ['Meeting ID', m.id],
+          ['Tanggal meeting', App.fmt.date(m.meetingDate)],
+          ['Waktu unggah', App.fmt.dateTime(m.uploadedAt)],
+          ['Pengunggah', m.ownerName],
+          ['File rekaman', m.recordingFileName + ' (' + App.fmt.bytes(m.recordingSizeBytes) + ')'],
+          ['Antrean', m.queue ? QUEUE_LABEL[m.queue.status] || m.queue.status : 'Tidak ada'],
+          ['Pembaruan terakhir', App.fmt.dateTime(m.updatedAt)]
+        ];
+        var dl = el('dl', { class: 'dl' });
+        rows.forEach(function (r) { dl.appendChild(el('dt', {}, r[0])); dl.appendChild(el('dd', {}, r[1] || '-')); });
+        container.appendChild(el('section', {}, dl));
+        container.appendChild(el('p', { class: 'muted section', style: 'max-width:60ch' },
+          'Transkrip dan dokumen MoM muncul di halaman ini setelah AI Worker selesai memproses rekaman. Review dan edit MoM tersedia pada tahap berikutnya.'));
+      });
+    };
+  })();
+</script>

@@ -1,0 +1,322 @@
+# Gaspi AI Meeting Note Taker
+
+Aplikasi internal untuk mengubah rekaman meeting menjadi Minutes of Meeting (MoM).
+
+**Status: Phase 01 (fondasi).** Yang sudah berjalan: login, akun dan role, unggah rekaman ke Google Drive, riwayat meeting, template DOCX, activity log, pengaturan, dan antrean untuk AI Worker. Transkripsi, ringkasan AI, dan pembuatan DOCX dikerjakan di fase berikutnya.
+
+Aplikasi berjalan sepenuhnya di akun Google Anda:
+
+| Bagian | Teknologi | Biaya |
+|---|---|---|
+| Aplikasi web (tampilan + server) | Google Apps Script Web App | Gratis dalam kuota Apps Script |
+| Database | Google Sheets | Gratis |
+| File (rekaman, transkrip, template, MoM) | Google Drive | Gratis dalam kuota penyimpanan akun |
+| Kode sumber | GitHub (repository ini) | Gratis |
+| AI (fase berikutnya) | Python di komputer kantor | Tanpa biaya cloud |
+
+---
+
+## Daftar isi
+
+1. [Ringkasan file](#1-ringkasan-file)
+2. [Struktur project](#2-struktur-project)
+3. [Menghubungkan project dengan Google Apps Script](#3-menghubungkan-project-dengan-google-apps-script)
+4. [Membuat Google Sheets dan Google Drive](#4-membuat-google-sheets-dan-google-drive)
+5. [Script Properties](#5-script-properties)
+6. [Deployment](#6-deployment)
+7. [Membuat akun Superadmin pertama](#7-membuat-akun-superadmin-pertama)
+8. [Menguji login dan role](#8-menguji-login-dan-role)
+9. [Keterbatasan yang masih ada](#9-keterbatasan-yang-masih-ada)
+10. [Untuk developer](#10-untuk-developer)
+
+---
+
+## 1. Ringkasan file
+
+**Server (Apps Script, folder `src/server/`)**
+
+| File | Isi |
+|---|---|
+| `Config.js` | Konstanta: role, status, batas akun, nama folder, struktur sheet, nama Script Properties |
+| `Util.js` | Helper umum dan `AppError_` (error yang aman ditampilkan ke pengguna) |
+| `Database.js` | Baca/tulis Google Sheets, kunci tulis (LockService), pembuatan sheet otomatis, `Props_` |
+| `DriveService.js` | Simpan dan baca file Drive, unggah bertahap (resumable upload) |
+| `PasswordService.js` | Hash kata sandi PBKDF2-SHA256 + salt, aturan kata sandi, kata sandi sementara |
+| `AuthService.js` | Login, sesi, logout, ganti kata sandi, pembatasan percobaan login |
+| `UserService.js` | Manajemen akun (buat, ubah, aktif/nonaktif, reset kata sandi), batas 10 akun |
+| `MeetingService.js` | Unggah rekaman, riwayat, detail, unduhan, statistik dashboard, cek kepemilikan |
+| `TemplateService.js` | Unggah template DOCX, template aktif, judul dokumen, logo |
+| `SettingsService.js` | Pengaturan sistem di sheet SystemSettings |
+| `LogService.js` | Activity log dengan penyaringan data sensitif |
+| `WorkerService.js` | Endpoint dan status AI Worker (heartbeat, antrean) |
+| `Api.js` | `doGet` (halaman web), `api` (semua permintaan dari browser), `doPost` (AI Worker) |
+| `Setup.js` | Fungsi yang dijalankan dari editor: `setup`, `createFirstSuperadmin`, dan lainnya |
+
+**Tampilan (folder `src/client/`)**
+
+| File | Isi |
+|---|---|
+| `Index.html` | Kerangka halaman dan preloader |
+| `css/Base.html` | Token desain (warna, tipografi, spasi), layout, responsif |
+| `css/Components.html` | Tombol, form, tabel, dialog, status, state kosong/error, halaman login |
+| `js/Core.html` | Panggilan API, sesi di memori, router, helper DOM aman |
+| `js/Ui.html` | Ikon, toast, dialog konfirmasi, skeleton, input kata sandi |
+| `js/Layout.html` | Sidebar dan menu mobile |
+| `js/PageAuth.html` | Halaman masuk dan ganti kata sandi wajib |
+| `js/PageDashboard.html` | Dashboard dan dialog unggah rekaman |
+| `js/PageMeetings.html` | Riwayat meeting dan detail meeting |
+| `js/PageAdmin.html` | Akun pengguna, template, log aktivitas, profil, pengaturan |
+| `js/Main.html` | Alur utama aplikasi |
+
+**Lainnya**
+
+| File | Isi |
+|---|---|
+| `src/appsscript.json` | Manifest Apps Script: zona waktu, izin, pengaturan Web App |
+| `.clasp.json.example` | Contoh konfigurasi clasp |
+| `docs/AI-WORKER.md` | Cara kerja komunikasi Apps Script dan AI Worker |
+| `tests/` | Tes otomatis kode server (Node.js) dengan tiruan Sheets/Drive |
+| `tools/devserver/` | Server lokal untuk mencoba tampilan tanpa deploy |
+
+## 2. Struktur project
+
+```
+gaspi-notetaker/
+├── src/                      ← hanya folder ini yang dikirim ke Apps Script
+│   ├── appsscript.json
+│   ├── server/               ← kode server (.js, menjadi .gs di Apps Script)
+│   └── client/               ← tampilan (HTML, CSS, JS dalam file .html)
+├── docs/AI-WORKER.md
+├── tests/
+├── tools/devserver/
+├── .clasp.json.example
+└── package.json
+```
+
+Cara kerjanya:
+
+- Pengguna membuka URL Web App. `doGet` mengirim halaman dari `src/client/Index.html`.
+- Halaman memanggil server lewat `google.script.run.api({ action, token, payload })`. Semua pemeriksaan login, role, dan kepemilikan data dilakukan di `Api.js` dan service terkait.
+- Data disimpan di Google Sheets. File disimpan di Google Drive milik akun yang men-deploy.
+- AI Worker (fase berikutnya) memanggil `doPost` dengan API key.
+
+Aturan penting di kode server: fungsi top-level yang **tidak** berakhiran garis bawah bisa dipanggil dari browser. Karena itu modul ditulis sebagai objek (`Db_`, `Auth_`, `Users_`, dan seterusnya) dan hanya `api`, `doGet`, `doPost`, serta fungsi setup yang terbuka. Fungsi setup dibuat aman bila dipanggil siapa pun (lihat bagian 7).
+
+## 3. Menghubungkan project dengan Google Apps Script
+
+Gunakan **satu akun Google khusus** untuk aplikasi ini (mis. akun admin sistem kantor). Semua rekaman dan data tersimpan di Drive akun ini.
+
+### Cara A: dengan clasp (disarankan)
+
+Butuh Node.js versi 20 atau lebih baru di komputer Anda.
+
+1. Buka https://script.google.com/home/usersettings lalu aktifkan **Google Apps Script API**.
+2. Pasang clasp dan masuk dengan akun Google tadi:
+   ```bash
+   npm install -g @google/clasp
+   clasp login
+   ```
+3. Unduh repository ini, lalu buat project Apps Script baru:
+   ```bash
+   git clone https://github.com/adminsystemgaspi/gaspi-notetaker.git
+   cd gaspi-notetaker
+   clasp create --type standalone --title "Gaspi AI Meeting Note Taker" --rootDir src
+   ```
+   Perintah ini membuat file `.clasp.json` berisi `scriptId`. File tersebut tidak ikut ke GitHub.
+4. Pastikan isi `.clasp.json` sama seperti `.clasp.json.example` (bagian `rootDir` dan `filePushOrder`), dengan `scriptId` milik Anda. Bila `clasp create` membuat `appsscript.json` baru di `src/`, kembalikan isinya ke versi repository (`git checkout src/appsscript.json`).
+5. Kirim kode:
+   ```bash
+   clasp push
+   ```
+   Jawab **y** bila ditanya apakah manifest boleh ditimpa.
+6. Buka project di browser:
+   ```bash
+   clasp open
+   ```
+
+### Cara B: tanpa clasp (salin manual)
+
+1. Buka https://script.google.com lalu klik **Proyek baru**. Beri nama "Gaspi AI Meeting Note Taker".
+2. Klik ikon roda gigi **Setelan project**, centang **Tampilkan file manifes "appsscript.json" di editor**. Salin isi `src/appsscript.json` ke file tersebut.
+3. Untuk setiap file di `src/server/`, klik **+** lalu **Skrip**, beri nama yang sama tanpa `.js` (mis. `Config`), lalu salin isinya. Hapus file `Code.gs` bawaan.
+4. Untuk setiap file di `src/client/`, klik **+** lalu **HTML**, beri nama **lengkap dengan foldernya** tanpa `.html`. Contoh: `client/Index`, `client/css/Base`, `client/js/Core`. Nama harus persis sama karena dipakai oleh `include_('client/js/Core')`.
+5. Simpan semua file.
+
+## 4. Membuat Google Sheets dan Google Drive
+
+Spreadsheet dan folder dibuat otomatis oleh fungsi `setup`. Anda tidak perlu membuatnya manual.
+
+1. Di editor Apps Script, buka file `Setup`.
+2. Di toolbar, pilih fungsi **setup**, lalu klik **Run**.
+3. Saat pertama kali, Google meminta izin. Pilih akun Anda, klik **Advanced** lalu **Go to Gaspi AI Meeting Note Taker (unsafe)**, lalu **Allow**. Peringatan "unsafe" muncul karena aplikasi ini belum diverifikasi Google; aplikasinya milik Anda sendiri. Izin yang diminta:
+   - Google Sheets: menyimpan data aplikasi.
+   - Google Drive: menyimpan rekaman, transkrip, template, dan MoM.
+   - Koneksi eksternal: unggah rekaman bertahap ke Drive API.
+4. Tunggu sampai log menampilkan hasil seperti `spreadsheetUrl` dan `rootFolderUrl`.
+
+Hasilnya di Google Drive akun Anda:
+
+```
+Gaspi AI Meeting Note Taker/
+├── Gaspi AI Meeting Note Taker - Database   (spreadsheet)
+├── Recordings/
+├── Transcripts/
+├── Templates/
+├── Generated MoM/
+└── System Backups/
+```
+
+Spreadsheet berisi sheet `Users`, `Meetings`, `Templates`, `ActivityLogs`, `SystemSettings`, dan `ProcessingQueue` beserta header kolom.
+
+`setup` aman dijalankan berulang. Ia hanya membuat yang belum ada dan tidak menggandakan sheet, folder, atau pengaturan. Bila struktur kolom bertambah di fase berikutnya, kolom baru ditambahkan di kanan tanpa mengubah data lama.
+
+Semua folder dan file bersifat private. Aplikasi tidak pernah membuat link berbagi. Jangan bagikan folder ini secara manual; `setup` akan menampilkan peringatan bila menemukan folder yang dibagikan lewat link. Jangan mengedit isi spreadsheet secara manual kecuali untuk keperluan darurat, terutama kolom `passwordHash` dan `sessionVersion`.
+
+## 5. Script Properties
+
+Script Properties adalah tempat menyimpan konfigurasi rahasia di Apps Script. Buka **Setelan project** (ikon roda gigi), lalu bagian **Properti skrip**.
+
+Dibuat otomatis oleh `setup`:
+
+| Properti | Isi |
+|---|---|
+| `SPREADSHEET_ID` | ID spreadsheet database |
+| `ROOT_FOLDER_ID`, `RECORDINGS_FOLDER_ID`, `TRANSCRIPTS_FOLDER_ID`, `TEMPLATES_FOLDER_ID`, `GENERATED_MOM_FOLDER_ID`, `BACKUPS_FOLDER_ID` | ID folder Drive |
+| `WORKER_API_KEY` | Kunci untuk AI Worker. Rahasiakan. Untuk mengganti, hapus lalu jalankan `setup` lagi |
+
+Anda isi sendiri bila diperlukan:
+
+| Properti | Kapan dipakai |
+|---|---|
+| `BOOTSTRAP_SUPERADMIN_USERNAME` | Membuat Superadmin pertama (bagian 7) |
+| `BOOTSTRAP_SUPERADMIN_PASSWORD` | Membuat Superadmin pertama. Otomatis dihapus setelah dipakai |
+| `BOOTSTRAP_SUPERADMIN_FULL_NAME` | Opsional, nama Superadmin |
+| `RESET_PASSWORD_USERNAME`, `RESET_PASSWORD_NEW_PASSWORD` | Darurat bila Superadmin lupa kata sandi. Jalankan fungsi `resetPasswordFromProperties`. Keduanya otomatis dihapus |
+| `PASSWORD_HASH_ITERATIONS` | Opsional, jumlah iterasi hashing (minimal 1000, default 2000). Lihat bagian 9 |
+
+Jangan pernah menulis nilai-nilai ini di kode atau di GitHub.
+
+## 6. Deployment
+
+1. Di editor, klik **Deploy** lalu **New deployment**.
+2. Klik ikon roda gigi di samping "Select type", pilih **Web app**.
+3. Isi:
+   - **Description**: mis. `Phase 01`
+   - **Execute as**: **Me** (akun Anda). Wajib, agar aplikasi bisa membaca spreadsheet dan folder private Anda.
+   - **Who has access**: **Anyone**. Aplikasi punya login sendiri, dan AI Worker perlu memanggil URL ini tanpa akun Google.
+4. Klik **Deploy**, lalu salin **Web app URL** (berakhiran `/exec`). Inilah alamat aplikasi untuk semua pengguna.
+
+Dengan clasp, langkah yang sama bisa dilakukan lewat:
+
+```bash
+clasp push
+clasp deploy --description "Phase 01"
+```
+
+Setelah mengubah kode, deployment lama **tidak** otomatis berubah. Pilih **Deploy**, lalu **Manage deployments**, edit deployment yang ada, pilih **Version: New version**, lalu **Deploy**. URL tetap sama.
+
+## 7. Membuat akun Superadmin pertama
+
+1. Buka **Setelan project**, lalu **Properti skrip**, dan tambahkan:
+   - `BOOTSTRAP_SUPERADMIN_USERNAME`: mis. `admin.gaspi` (huruf kecil, angka, titik, garis bawah, tanda hubung)
+   - `BOOTSTRAP_SUPERADMIN_PASSWORD`: minimal 10 karakter, berisi huruf dan angka, tidak mengandung username
+   - `BOOTSTRAP_SUPERADMIN_FULL_NAME`: opsional
+2. Kembali ke editor, buka file `Setup`, pilih fungsi **createFirstSuperadmin**, klik **Run**.
+3. Log menampilkan "Superadmin ... berhasil dibuat". Properti kata sandi otomatis dihapus.
+
+Fungsi ini hanya bekerja satu kali. Bila sudah ada Superadmin, tidak ada akun baru yang dibuat.
+
+Kenapa aman walau fungsi ini bisa dipanggil dari browser: fungsi hanya membaca username dan kata sandi dari Script Properties, yang hanya bisa diisi pemilik project dari editor. Orang lain yang memanggilnya tidak bisa menentukan akun apa yang dibuat.
+
+## 8. Menguji login dan role
+
+Buka Web app URL, lalu lakukan uji berikut. Centang setiap baris yang berhasil.
+
+**Login dan sesi**
+
+- [ ] Halaman pertama menampilkan preloader, lalu halaman Masuk.
+- [ ] Masuk dengan kata sandi salah menampilkan "Username atau kata sandi salah."
+- [ ] Setelah 5 kali salah, muncul pesan untuk mencoba lagi dalam beberapa menit.
+- [ ] Masuk sebagai Superadmin berhasil dan menampilkan Dashboard dengan menu Template, Akun pengguna, dan Log aktivitas.
+
+**Akun**
+
+- [ ] Di **Akun pengguna**, klik **Tambah akun**. Isi username, nama, jabatan. Catat kata sandi sementara yang muncul.
+- [ ] Klik **Keluar**, lalu masuk dengan akun baru. Aplikasi meminta ganti kata sandi sebelum bisa dipakai.
+- [ ] Setelah ganti kata sandi, menu hanya Dashboard, Riwayat meeting, dan Profil.
+- [ ] Ubah alamat menjadi `.../exec#/users`. Muncul "Tidak ada akses". (Server juga menolak aksi Superadmin dari akun User walau dipanggil langsung; ini diuji di tes otomatis.)
+
+**Kepemilikan data**
+
+- [ ] Sebagai User A, unggah satu rekaman. Rekaman muncul di Drive folder `Recordings` dan di sheet `Meetings`.
+- [ ] Masuk sebagai User B. Riwayat meeting B tidak menampilkan rekaman A.
+- [ ] Masuk sebagai Superadmin. Riwayat menampilkan rekaman semua pengguna beserta nama pengunggah.
+
+**Nonaktif dan reset**
+
+- [ ] Saat User A sedang masuk di perangkat lain, Superadmin menonaktifkan A. Aksi berikutnya di perangkat A langsung kembali ke halaman Masuk.
+- [ ] Reset kata sandi A menghasilkan kata sandi sementara baru dan kata sandi lama tidak berlaku.
+
+**Log dan pengaturan**
+
+- [ ] **Log aktivitas** menampilkan masuk, keluar, gagal masuk, pembuatan akun, perubahan akun, unggah meeting, dan perubahan template.
+- [ ] Filter aktivitas dan tanggal berfungsi.
+- [ ] Di sheet `ActivityLogs`, tidak ada kata sandi, token, atau isi meeting.
+- [ ] Di **Profil**, Superadmin bisa mengubah pengaturan sistem dan perubahan tercatat di log.
+
+**Tampilan**
+
+- [ ] Buka di ponsel. Menu bisa dibuka lewat tombol garis tiga dan tabel berubah menjadi daftar.
+
+## 9. Keterbatasan yang masih ada
+
+Aplikasi ini cocok untuk penggunaan internal dengan jumlah akun kecil, tetapi **belum setara aplikasi production-grade** di server khusus. Keterbatasan yang perlu Anda ketahui:
+
+**Keamanan**
+
+- **Hash kata sandi lebih lemah dari standar ideal.** Apps Script tidak menyediakan Argon2 atau bcrypt. Aplikasi memakai PBKDF2-SHA256 dengan salt unik per akun, tetapi jumlah iterasinya (default 2.000) jauh di bawah rekomendasi OWASP (600.000) karena Apps Script lambat untuk komputasi ini. Bila spreadsheet bocor, kata sandi lemah bisa ditebak. Wajibkan kata sandi panjang. Jalankan `benchmarkPasswordHashing` di editor untuk melihat waktu hashing, lalu naikkan `PASSWORD_HASH_ITERATIONS` selama login masih terasa cepat. Hash lama diperbarui otomatis saat pengguna masuk berikutnya.
+- **Tidak ada cookie HttpOnly.** Apps Script tidak bisa memasang cookie sesi. Token sesi disimpan di memori halaman saja, tidak di localStorage atau cookie. Konsekuensinya, **refresh halaman berarti harus masuk lagi**.
+- **Sesi disimpan di CacheService.** Google bisa menghapus cache lebih awal, sehingga pengguna kadang perlu masuk lagi sebelum batas waktunya. Batas sesi: 60 menit tanpa aktivitas, maksimal 8 jam.
+- **Pembatasan login hanya per username.** Apps Script tidak bisa melihat IP pengguna, jadi pembatasan percobaan login tidak bisa per IP. Pembatasan ini juga memakai cache dan tidak sepenuhnya presisi bila ada banyak permintaan bersamaan.
+- **Siapa pun yang tahu URL bisa membuka halaman Masuk.** Akses Web App diatur "Anyone" agar login internal dan AI Worker berfungsi. Perlindungan sepenuhnya bergantung pada login aplikasi.
+- **Pemilik akun Google punya akses penuh.** Siapa pun yang bisa masuk ke akun Google pemilik project dapat membaca spreadsheet, rekaman, dan Script Properties. Lindungi akun ini dengan verifikasi 2 langkah.
+- **Fungsi setup bisa dipanggil dari browser.** Ini sifat Apps Script. Fungsi tersebut dibuat aman (hanya membuat yang belum ada, atau hanya bekerja dari nilai di Script Properties), tetapi tetap dicatat di sini.
+
+**Kapasitas dan performa**
+
+- Google Sheets bukan database sungguhan. Setiap permintaan membaca seluruh sheet terkait. Untuk 10 akun dan ribuan meeting masih wajar; log yang tumbuh sangat besar akan memperlambat halaman Log aktivitas. Pengarsipan log direncanakan di Phase 05.
+- Rekaman besar diunggah per potongan 4 MB. File 500 MB berarti sekitar 125 panggilan dan bisa memakan waktu lama di koneksi lambat. Jangan tutup halaman selama unggah.
+- Unduhan transkrip dan MoM lewat aplikasi dibatasi 25 MB per file, karena file dikirim melalui Apps Script agar folder Drive tetap private.
+- Kuota Apps Script akun Google biasa (waktu eksekusi, UrlFetch, ukuran Drive) berlaku. Akun Google Workspace punya kuota lebih besar.
+- Unduhan di dalam iframe Apps Script bergantung pada izin unduhan browser. Bila tombol unduh tidak memulai unduhan di browser tertentu, laporkan agar dibuat alternatifnya.
+
+**Belum tersedia di Phase 01**
+
+- Transkripsi (WhisperX), diarization (Pyannote), ringkasan AI (Ollama), dan pembuatan DOCX.
+- Review dan edit MoM di aplikasi.
+- Penghapusan otomatis rekaman setelah masa simpan. Angka masa simpan di dashboard adalah pengaturan, penghapusannya belum berjalan.
+- Backup otomatis ke folder System Backups.
+- Mengubah username dan menghapus akun. Akun nonaktif tetap dihitung dalam batas 10 akun.
+- Antrean yang diambil worker lalu macet (worker mati di tengah proses) belum dikembalikan otomatis ke antrean.
+
+**Font**
+
+General Sans dimuat dari Fontshare (https://www.fontshare.com/fonts/general-sans, Indian Type Foundry, ITF Free Font License, gratis untuk penggunaan komersial). Bila jaringan memblokir `api.fontshare.com`, aplikasi otomatis memakai font sistem.
+
+## 10. Untuk developer
+
+```bash
+npm test        # 28 tes otomatis kode server dengan tiruan Sheets, Drive, Cache, dan UrlFetch
+npm run dev     # server lokal di http://localhost:8080, data di memori
+```
+
+Tes menjalankan file `src/server/*.js` yang sama dengan yang dikirim ke Apps Script, di dalam sandbox Node.js yang meniru layanan Google. Tiruan ini meniru perilaku penting (byte bertanda, formula di Sheets, resumable upload Drive), tetapi tetap tiruan. Uji di Apps Script asli tetap wajib sebelum dipakai (bagian 8).
+
+`npm run dev` mencetak kata sandi Superadmin lokal dan `WORKER_API_KEY` lokal di terminal. Keduanya acak setiap kali dijalankan dan hanya berlaku di komputer Anda.
+
+Konvensi kode:
+
+- Fungsi top-level yang bisa dipanggil dari browser hanya `api`, `doGet`, `doPost`, dan fungsi setup. Fungsi lain berakhiran `_` atau berada di dalam objek modul.
+- Modul tidak boleh memakai modul lain saat file dimuat, hanya di dalam fungsi, karena urutan file Apps Script tidak dijamin. Tes memuat file dalam urutan normal dan terbalik untuk memastikannya.
+- Semua teks dari server ditampilkan lewat `textContent` (`App.el`), bukan `innerHTML`.
+- Semua nilai yang ditulis ke Sheets melewati `Db_`, yang mencegah formula injection.

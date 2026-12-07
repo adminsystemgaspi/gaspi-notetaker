@@ -1,0 +1,191 @@
+<script>
+  /** Dashboard dan dialog unggah rekaman. */
+  (function () {
+    var el = App.el;
+
+    function greeting() {
+      var hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', hour: 'numeric', hour12: false }).format(new Date()));
+      var part = hour < 11 ? 'pagi' : hour < 15 ? 'siang' : hour < 18 ? 'sore' : 'malam';
+      var name = (App.session.user.fullName || App.session.user.username).split(' ')[0];
+      return 'Selamat ' + part + ', ' + name;
+    }
+
+    function workerBlock(w) {
+      var label, cls, text;
+      if (w.state === 'online') {
+        label = 'Online'; cls = 'ok';
+        text = 'Heartbeat terakhir ' + App.fmt.relative(w.lastHeartbeatAt) + (w.workerId ? ' dari ' + w.workerId : '') + '.';
+      } else if (w.state === 'offline') {
+        label = 'Offline'; cls = 'danger';
+        text = 'Tidak ada kabar sejak ' + App.fmt.dateTime(w.lastHeartbeatAt) + '. Rekaman tetap tersimpan dan akan diproses setelah worker aktif.';
+      } else {
+        label = 'Belum terhubung'; cls = 'off';
+        text = 'AI Worker belum pernah mengirim heartbeat. Rekaman yang diunggah menunggu di antrean.';
+      }
+      return el('div', { class: 'aside-block' }, [
+        el('h3', {}, 'AI Worker'),
+        el('p', { style: 'margin-bottom:8px' }, el('span', { class: 'status status--' + cls }, label)),
+        el('p', { class: 'muted' }, text)
+      ]);
+    }
+
+    App.meetingTable = function (items, opts) {
+      opts = opts || {};
+      var head = ['Meeting', 'Tanggal', 'Diunggah', opts.showOwner ? 'Pengunggah' : null, 'Status'].filter(Boolean);
+      var tbody = el('tbody');
+      items.forEach(function (m) {
+        var row = el('tr', { class: 'is-link', tabindex: '0' }, [
+          el('td', {}, [el('div', { class: 'cell-title' }, m.title), el('div', { class: 'cell-sub' }, m.id)]),
+          el('td', { 'data-label': 'Tanggal', class: 'num' }, App.fmt.date(m.meetingDate)),
+          el('td', { 'data-label': 'Diunggah', class: 'num' }, App.fmt.dateTime(m.uploadedAt)),
+          opts.showOwner ? el('td', { 'data-label': 'Pengunggah' }, m.ownerName) : null,
+          el('td', {}, App.statusEl(m.status))
+        ]);
+        var open = function () { App.go('meeting/' + encodeURIComponent(m.id)); };
+        row.addEventListener('click', open);
+        row.addEventListener('keydown', function (e) { if (e.key === 'Enter') open(); });
+        tbody.appendChild(row);
+      });
+      return el('div', { class: 'table-wrap' }, el('table', { class: 'table table--stack' }, [
+        el('thead', {}, el('tr', {}, head.map(function (h) { return el('th', { scope: 'col' }, h); }))),
+        tbody
+      ]));
+    };
+
+    App.pages.dashboard = function (container, ctx) {
+      return App.api('dashboard.get').then(function (d) {
+        if (ctx.stale()) return;
+        App.clear(container);
+        var uploadBtn = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('upload') + '<span>Unggah rekaman</span>' });
+        uploadBtn.addEventListener('click', function () { App.openUpload(d.maxUploadMb); });
+
+        container.appendChild(el('div', { class: 'page-head' }, [
+          el('div', {}, [el('h1', {}, greeting()), el('p', {}, App.isSuperadmin() ? 'Ringkasan seluruh meeting di sistem.' : 'Ringkasan meeting yang Anda unggah.')]),
+          uploadBtn
+        ]));
+
+        var s = d.stats;
+        container.appendChild(el('div', { class: 'stats' }, [
+          ['Total meeting', s.total], ['Selesai', s.completed], ['Dalam proses', s.inProgress], ['Gagal', s.failed]
+        ].map(function (x) {
+          return el('div', { class: 'stat' }, [el('div', { class: 'stat__value' }, String(x[1])), el('div', { class: 'stat__label' }, x[0])]);
+        })));
+
+        var recent = el('section', {}, [
+          el('div', { class: 'section-head' }, [el('h2', {}, 'Meeting terbaru'), d.recent.length ? el('a', { href: '#/meetings' }, 'Lihat semua') : null])
+        ]);
+        if (d.recent.length) recent.appendChild(App.meetingTable(d.recent, { showOwner: App.isSuperadmin() }));
+        else {
+          var first = el('button', { class: 'btn btn--primary', type: 'button' }, 'Unggah rekaman pertama');
+          first.addEventListener('click', function () { App.openUpload(d.maxUploadMb); });
+          recent.appendChild(App.emptyState('Belum ada meeting', 'Rekaman yang Anda unggah akan muncul di sini beserta status prosesnya.', first));
+        }
+
+        var aside = el('aside', {}, [
+          workerBlock(d.worker),
+          el('div', { class: 'aside-block' }, [
+            el('h3', {}, 'Masa simpan rekaman'),
+            el('p', {}, [el('strong', {}, d.retentionDays + ' hari'), ' setelah diunggah.']),
+            el('p', { class: 'muted', style: 'margin-top:8px' }, 'Penghapusan otomatis belum aktif pada versi ini. Transkrip dan dokumen MoM tidak ikut dihapus.')
+          ]),
+          el('div', { class: 'aside-block' }, [
+            el('h3', {}, 'Batas unggah'),
+            el('p', { class: 'muted' }, 'Maksimal ' + d.maxUploadMb + ' MB per rekaman. Format MP3, M4A, WAV, OGG, WEBM, AAC, FLAC, atau MP4.')
+          ])
+        ]);
+        container.appendChild(el('div', { class: 'split section' }, [recent, aside]));
+      });
+    };
+
+    /** Dialog unggah: rekaman dikirim bertahap (chunk) agar file besar tetap bisa diunggah. */
+    App.openUpload = function (maxUploadMb) {
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var title = el('input', { class: 'input', id: 'up-title', maxlength: 200, required: true });
+      var date = el('input', { class: 'input', id: 'up-date', type: 'date', value: App.fmt.todayIso(), required: true });
+      var file = el('input', { class: 'input', id: 'up-file', type: 'file', accept: '.mp3,.m4a,.wav,.ogg,.oga,.webm,.aac,.flac,.mp4,audio/*', required: true });
+      var progressWrap = el('div', { hidden: true }, [el('p', { class: 'muted', id: 'up-progress-text' }, ''), el('div', { class: 'progress' }, el('div', { class: 'progress__bar' }))]);
+      var cancel = el('button', { class: 'btn', type: 'button' }, 'Batal');
+      var submit = el('button', { class: 'btn btn--primary', type: 'submit', form: 'upload-form' }, 'Unggah');
+      var state = { uploadId: null, cancelled: false, running: false };
+
+      var form = el('form', { id: 'upload-form', novalidate: true }, [
+        errorBox,
+        App.field('Judul meeting', title),
+        App.field('Tanggal meeting', date),
+        App.field('File rekaman', file, 'Maksimal ' + (maxUploadMb || 500) + ' MB. Jangan tutup halaman sampai unggahan selesai.'),
+        progressWrap
+      ]);
+
+      cancel.addEventListener('click', function () {
+        if (state.running) {
+          state.cancelled = true;
+          if (state.uploadId) App.api('meetings.cancelUpload', { uploadId: state.uploadId }).catch(function () {});
+        }
+        App.closeDialog();
+      });
+
+      function setProgress(sent, total) {
+        var pct = total ? Math.floor((sent / total) * 100) : 0;
+        progressWrap.querySelector('.progress__bar').style.width = pct + '%';
+        progressWrap.querySelector('#up-progress-text').textContent = 'Mengunggah ' + pct + '% (' + App.fmt.bytes(sent) + ' dari ' + App.fmt.bytes(total) + ')';
+      }
+
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        App.formError(errorBox, null);
+        var f = file.files && file.files[0];
+        if (!title.value.trim()) return App.formError(errorBox, { message: 'Isi judul meeting.' });
+        if (!date.value) return App.formError(errorBox, { message: 'Pilih tanggal meeting.' });
+        if (!f) return App.formError(errorBox, { message: 'Pilih file rekaman.' });
+        if (maxUploadMb && f.size > maxUploadMb * 1048576) return App.formError(errorBox, { message: 'Ukuran file melebihi ' + maxUploadMb + ' MB.' });
+
+        state.running = true;
+        submit.disabled = true; submit.classList.add('is-busy');
+        [title, date, file].forEach(function (x) { x.disabled = true; });
+        progressWrap.hidden = false;
+        setProgress(0, f.size);
+
+        App.api('meetings.startUpload', { title: title.value, meetingDate: date.value, fileName: f.name, mimeType: f.type, sizeBytes: f.size })
+          .then(function (start) {
+            state.uploadId = start.uploadId;
+            var offset = 0;
+            function next() {
+              if (state.cancelled) return Promise.reject({ code: 'cancelled' });
+              var end = Math.min(offset + start.chunkBytes, f.size);
+              return App.readSliceBase64(f.slice(offset, end))
+                .then(function (b64) { return App.api('meetings.uploadChunk', { uploadId: start.uploadId, offset: offset, data: b64 }); })
+                .then(function (res) {
+                  offset = res.received;
+                  setProgress(offset, f.size);
+                  return res.done ? res : next();
+                });
+            }
+            return next();
+          })
+          .then(function (res) {
+            state.running = false;
+            App.closeDialog();
+            App.toast('Rekaman berhasil diunggah dan masuk antrean.');
+            App.go('meeting/' + encodeURIComponent(res.meeting.id));
+          })
+          .catch(function (err) {
+            state.running = false;
+            if (err && err.code === 'cancelled') return;
+            submit.disabled = false; submit.classList.remove('is-busy');
+            [title, date, file].forEach(function (x) { x.disabled = false; });
+            progressWrap.hidden = true;
+            App.formError(errorBox, err);
+          });
+      });
+
+      App.dialog({
+        title: 'Unggah rekaman meeting',
+        description: 'Rekaman disimpan private di Google Drive dan masuk antrean AI Worker.',
+        body: form,
+        actions: [cancel, submit],
+        wide: true,
+        persistent: true
+      });
+    };
+  })();
+</script>

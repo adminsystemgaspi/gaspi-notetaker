@@ -1,0 +1,128 @@
+<script>
+  /** Halaman masuk, ganti kata sandi wajib, dan halaman belum siap. */
+  (function () {
+    var el = App.el;
+
+    function side() {
+      return el('section', { class: 'auth__side' }, [
+        el('div', { class: 'brand' }, [
+          el('div', { class: 'brand__mark', 'aria-hidden': 'true' }, [el('span'), el('span'), el('span'), el('span'), el('span')]),
+          el('div', { class: 'brand__name' }, ['Gaspi', el('small', {}, 'Meeting Note Taker')])
+        ]),
+        el('div', {}, [
+          el('h1', {}, 'Notulen rapat dari rekaman, tanpa mencatat ulang.'),
+          el('p', {}, 'Unggah rekaman meeting, lalu sistem menyiapkan transkrip dan draf MoM untuk Anda periksa.'),
+          el('ol', { class: 'auth__steps' }, [
+            el('li', {}, [el('span', {}, '1'), el('span', {}, 'Unggah rekaman meeting')]),
+            el('li', {}, [el('span', {}, '2'), el('span', {}, 'AI membuat transkrip dan ringkasan')]),
+            el('li', {}, [el('span', {}, '3'), el('span', {}, 'Periksa, lalu unduh dokumen MoM')])
+          ])
+        ]),
+        el('p', { class: 'muted' }, 'Aplikasi internal. Akun dibuat oleh Superadmin.')
+      ]);
+    }
+
+    App.pages.login = function (notice) {
+      document.getElementById('app').hidden = false;
+      var root = App.clear(document.getElementById('app'));
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var username = el('input', { class: 'input', id: 'username', name: 'username', autocomplete: 'username', required: true, maxlength: 64, autocapitalize: 'none', spellcheck: 'false' });
+      var pw = App.passwordInput('password', 'current-password');
+      var submit = el('button', { class: 'btn btn--primary', type: 'submit' }, 'Masuk');
+      var form = el('form', { novalidate: true }, [
+        notice ? el('div', { class: 'notice', role: 'status', style: 'margin-bottom:20px' }, notice) : null,
+        errorBox,
+        App.field('Username', username),
+        App.field('Kata sandi', pw.wrap, null, 'password'),
+        submit
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        App.formError(errorBox, null);
+        if (!username.value.trim() || !pw.input.value) {
+          App.formError(errorBox, { message: 'Isi username dan kata sandi.' });
+          return;
+        }
+        App.busy(submit, App.api('auth.login', { username: username.value, password: pw.input.value }))
+          .then(function (data) {
+            pw.input.value = '';
+            App.startSession(data.token, data.user);
+          })
+          .catch(function (err) {
+            App.formError(errorBox, err);
+            pw.input.value = '';
+            pw.input.focus();
+          });
+      });
+      root.appendChild(el('div', { class: 'auth' }, [
+        side(),
+        el('section', { class: 'auth__form' }, el('div', { class: 'auth__card' }, [
+          el('h2', {}, 'Masuk'),
+          el('p', {}, 'Gunakan username dan kata sandi dari Superadmin.'),
+          form
+        ]))
+      ]));
+      username.focus();
+    };
+
+    /** Form ganti kata sandi. Dipakai di halaman wajib ganti dan di Profil. */
+    App.changePasswordForm = function (onDone) {
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var current = App.passwordInput('current-password', 'current-password');
+      var next = App.passwordInput('new-password', 'new-password');
+      var confirm = App.passwordInput('confirm-password', 'new-password');
+      var submit = el('button', { class: 'btn btn--primary', type: 'submit' }, 'Simpan kata sandi');
+      var form = el('form', { novalidate: true }, [
+        errorBox,
+        App.field('Kata sandi saat ini', current.wrap, null, 'current-password'),
+        App.field('Kata sandi baru', next.wrap, 'Minimal 10 karakter, berisi huruf dan angka, tanpa username.', 'new-password'),
+        App.field('Ulangi kata sandi baru', confirm.wrap, null, 'confirm-password'),
+        submit
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        App.formError(errorBox, null);
+        if (next.input.value !== confirm.input.value) {
+          App.formError(errorBox, { message: 'Ulangan kata sandi baru belum sama.' });
+          return;
+        }
+        App.busy(submit, App.api('auth.changePassword', { currentPassword: current.input.value, newPassword: next.input.value }))
+          .then(function (data) {
+            App.session.token = data.token;
+            App.session.user = data.user;
+            form.reset();
+            App.toast('Kata sandi berhasil diganti.');
+            if (onDone) onDone();
+          })
+          .catch(function (err) { App.formError(errorBox, err); });
+      });
+      return form;
+    };
+
+    App.pages.forceChangePassword = function () {
+      document.getElementById('app').hidden = false;
+      var root = App.clear(document.getElementById('app'));
+      root.appendChild(el('div', { class: 'auth' }, [
+        side(),
+        el('section', { class: 'auth__form' }, el('div', { class: 'auth__card' }, [
+          el('h2', {}, 'Ganti kata sandi sementara'),
+          el('p', {}, 'Sebelum mulai, buat kata sandi baru yang hanya Anda ketahui.'),
+          App.changePasswordForm(function () { App.enterApp(); }),
+          el('button', { class: 'btn btn--ghost', type: 'button', style: 'margin-top:12px', onclick: App.logout }, 'Keluar')
+        ]))
+      ]));
+    };
+
+    App.pages.notReady = function () {
+      document.getElementById('app').hidden = false;
+      var root = App.clear(document.getElementById('app'));
+      root.appendChild(el('div', { class: 'auth' }, [
+        side(),
+        el('section', { class: 'auth__form' }, el('div', { class: 'auth__card' }, [
+          el('h2', {}, 'Aplikasi belum disiapkan'),
+          el('p', {}, 'Pemilik project perlu menjalankan fungsi setup dan createFirstSuperadmin di editor Apps Script. Langkahnya ada di README.')
+        ]))
+      ]));
+    };
+  })();
+</script>

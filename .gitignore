@@ -1,0 +1,21 @@
+# Konfigurasi lokal clasp (berisi scriptId project Anda)
+.clasp.json
+.clasprc.json
+
+# Secret dan environment lokal
+.env
+.env.*
+*.pem
+*.key
+credentials*.json
+service-account*.json
+
+# Node dan sistem
+node_modules/
+npm-debug.log*
+.DS_Store
+Thumbs.db
+
+# Hasil uji lokal
+tmp/
+test-results/
