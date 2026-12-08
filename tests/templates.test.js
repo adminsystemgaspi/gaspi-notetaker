@@ -297,3 +297,15 @@ test('meeting lama (sebelum fitur ini) tetap bisa diakses dan diekspor; template
   assert.ok(e.xml.includes('Rapat Lama'));
   assert.equal(m.sheetObjects('Templates')[0].mappingSource, 'placeholder', 'dianalisis saat pertama dipakai');
 });
+
+test('analyzeAllTemplates dari editor: semua template dianalisis ulang, yang dihapus dilewati', () => {
+  const m = boot();
+  m.state.gemini.templatePlan = customPlan;
+  uploadTpl(m, 'Satu', customTemplate());
+  const t2 = uploadTpl(m, 'Dua', fixture('template-word.docx')).data.template;
+  const t3 = uploadTpl(m, 'Tiga', fixture('template-polos.docx')).data.template;
+  m.call('templates.remove', { id: t3.id }, m.adminToken);
+  const r = plain(m.gas.analyzeAllTemplates());
+  assert.deepEqual(r.map((x) => [x.name, x.source]), [['Satu', 'ai'], ['Dua', 'placeholder']]);
+  assert.ok(t2);
+});

@@ -330,6 +330,18 @@ var Templates_ = (function () {
     return { source: stored.source, summary: summary, aiError: stored.aiError };
   }
 
+  /** Analisis ulang semua template yang belum dihapus (dari editor, mis. setelah pembaruan sistem). */
+  function analyzeAll() {
+    return rows().filter(function (t) { return !isDeleted(t) && t.docxFileId; }).map(function (t) {
+      try {
+        var r = analyzeRow(t);
+        return { name: t.name, ok: true, source: r.source, aiError: r.aiError, summary: r.summary };
+      } catch (e) {
+        return { name: t.name, ok: false, error: e.message };
+      }
+    });
+  }
+
   function analyze(actor, payload) {
     var t = getLive(payload && payload.id);
     var r = analyzeRow(t);
@@ -388,7 +400,7 @@ var Templates_ = (function () {
 
   return {
     list: list, options: options, upload: upload, replaceFile: replaceFile, update: update, setActive: setActive,
-    setDefault: setDefault, remove: remove, uploadLogo: uploadLogo, analyze: analyze, detail: detail,
+    setDefault: setDefault, remove: remove, uploadLogo: uploadLogo, analyze: analyze, analyzeAll: analyzeAll, detail: detail,
     defaultTemplate: defaultTemplate, planFor: planFor, resolveForExport: resolveForExport, BUILTIN_ID: BUILTIN_ID
   };
 })();

@@ -71,6 +71,15 @@ function reprocessMeeting() {
   }
 }
 
+/** Analisis ulang struktur semua template (pemetaan AI). Tidak mengubah file template. */
+function analyzeAllTemplates() {
+  var results = Templates_.analyzeAll();
+  results.forEach(function (r) {
+    console.log(r.name + ': ' + (r.ok ? r.source + (r.aiError ? ' (AI: ' + r.aiError + ')' : '') + '\n  - ' + r.summary.join('\n  - ') : 'GAGAL: ' + r.error));
+  });
+  return results;
+}
+
 /** Periksa template DOCX aktif: lokasi, tipe file, isi paket, dan uji pengisian. Tidak mengubah apa pun. */
 function checkTemplate() {
   var r = Docx_.diagnose();
