@@ -108,7 +108,7 @@ test('alur lengkap: upload -> antrean -> transkrip -> ringkasan -> DOCX -> unduh
   assert.equal(m.state.files.get(row.momFileId).parentId, m.state.properties.GENERATED_MOM_FOLDER_ID);
 
   const dl = m.call('meetings.download', { meetingId: meeting.id, kind: 'mom' }, u.token).data;
-  assert.match(dl.fileName, /^MoM - Rapat Distribusi - 2026-12-07\.docx$/);
+  assert.match(dl.fileName, /^MoM - Rapat Distribusi - 2026-12-07 - Template bawaan\.docx$/);
   const parts = zipLib.unzip(Buffer.from(dl.base64, 'base64'));
   const xml = parts.find((p) => p.name === 'word/document.xml').data.toString('utf8');
   for (const s of ['Rapat Distribusi', '07/12/2026', 'Menambah satu armada mulai minggu depan', 'Siapkan kontrak sewa armada', 'Budi', '15 Desember 2026', 'Perlu dikonfirmasi', 'Biaya sewa armada belum disebutkan', 'Tim sepakat menambah satu armada.']) {
@@ -517,7 +517,7 @@ test('checkTemplate: diagnosis template aktif (tipe file, isi paket, mode pengis
   m.call('templates.setActive', { id: up.data.template.id }, m.adminToken);
   const r = plain(m.gas.checkTemplate());
   assert.equal(r.ok, true, r.message);
-  assert.equal(r.info.fillMode, 'structured');
+  assert.equal(r.info.fillMode, 'heuristic');
   assert.equal(r.info.firstBytes, '50 4b 03 04');
   assert.match(r.info.unzipOriginalBlob, /^gagal/, 'Utilities.unzip menolak blob bertipe DOCX: akar masalah "template rusak"');
   assert.equal(r.info.outputValid, true);

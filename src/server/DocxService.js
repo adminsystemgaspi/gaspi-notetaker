@@ -198,16 +198,9 @@ var Docx_ = (function () {
     });
   }
 
-  // ---------- Pengisian berdasarkan struktur (template contoh MoM, mis. MOM GTI) ----------
+  // ---------- Helper XML (dipakai juga oleh Mapper_) ----------
 
-  var TBL_RE = /<w:tbl>(?:(?!<w:tbl>)[\s\S])*?<\/w:tbl>/g;
-  var CELL_RE = /<w:tc(?:\s[^>]*)?>(?:(?!<w:tc[\s>])[\s\S])*?<\/w:tc>/g;
   var RUN_RE = /<w:r(?:\s[^>]*)?>(?:(?!<w:r[\s>])[\s\S])*?<\/w:r>/g;
-
-  function norm(t) { return String(t).toLowerCase().replace(/[^a-z0-9]+/g, ''); }
-  function cells(row) { return row.match(CELL_RE) || []; }
-  function paras(xml) { return xml.match(PARA_RE) || []; }
-  function cellText(c) { return paraTextAll(c); }
 
   /** rPr dari run pertama yang tebal / tidak tebal; bila tidak ada, turunkan dari run pertama. */
   function runProps(p, bold) {
@@ -234,224 +227,6 @@ var Docx_ = (function () {
     }).join('') + '</w:p>';
   }
 
-  /** Ganti isi sel (paragraf) dengan paragraf baru, tcPr dipertahankan. */
-  function setCell(cell, parasXml) {
-    var open = cell.match(/^<w:tc(?:\s[^>]*)?>/)[0];
-    var tcPr = (cell.match(/<w:tcPr>[\s\S]*?<\/w:tcPr>/) || [''])[0];
-    return open + tcPr + parasXml + '</w:tc>';
-  }
-
-  function replaceCells(row, newCells) {
-    var i = 0;
-    return row.replace(CELL_RE, function () { return newCells[i++]; });
-  }
-
-  function labelled(judul, uraian) {
-    return judul ? [{ text: judul + ': ', bold: true }, { text: uraian || '' }] : [{ text: uraian || '' }];
-  }
-
-  /** Tabel "No | Activity / Development | PIC | DOC | Remarks": baris contoh diganti data. */
-  function fillActivityTable(tbl, v, report) {
-    var rows = tbl.match(ROW_RE) || [];
-    var h = -1;
-    for (var i = 0; i < rows.length; i++) {
-      var t = cells(rows[i]).map(function (c) { return norm(cellText(c)); });
-      if (t.length >= 3 && t.some(function (x) { return x.indexOf('activity') === 0 || x.indexOf('development') !== -1; }) && t.indexOf('pic') !== -1) { h = i; break; }
-    }
-    if (h === -1 || h === rows.length - 1) return tbl;
-    var header = cells(rows[h]).map(function (c) { return norm(cellText(c)); });
-    var col = function (pred) { for (var k = 0; k < header.length; k++) if (pred(header[k])) return k; return -1; };
-    var C = {
-      no: col(function (x) { return x === 'no' || x === 'nomor'; }),
-      act: col(function (x) { return x.indexOf('activity') === 0 || x.indexOf('development') !== -1 || x.indexOf('pembahasan') !== -1; }),
-      pic: col(function (x) { return x === 'pic'; }),
-      doc: col(function (x) { return x === 'doc' || x === 'status'; }),
-      rem: col(function (x) { return x.indexOf('remark') === 0 || x.indexOf('keterangan') === 0 || x.indexOf('catatan') === 0; })
-    };
-    var proto = rows[h + 1];
-    var protoCells = cells(proto);
-    if (protoCells.length !== header.length) return tbl;
-    var list = v.activities.length ? v.activities : [null];
-    var built = list.map(function (a, n) {
-      var out = protoCells.map(function (c, k) {
-        var sample = paras(c)[0] || '<w:p></w:p>';
-        var segs;
-        if (!a) segs = k === C.act ? [{ text: emptyText('ACTIVITIES') }] : [{ text: '' }];
-        else if (k === C.no) segs = [{ text: String(n + 1) }];
-        else if (k === C.act) segs = labelled(a.judul, a.uraian);
-        else if (k === C.pic) segs = [{ text: a.pic || NONE }];
-        else if (k === C.doc) segs = [{ text: a.status || TO_CONFIRM, bold: /<w:b\/>/.test(c) }];
-        else if (k === C.rem) segs = [{ text: a.remarks || '-' }];
-        else segs = [{ text: '' }];
-        return setCell(c, para(sample, segs));
-      });
-      return cantSplit(replaceCells(proto, out));
-    }).join('');
-    // Baris contoh (semua baris setelah header di tabel ini) diganti baris data.
-    var before = rows.slice(0, h + 1).join('');
-    var start = tbl.indexOf(rows[h]) + rows[h].length;
-    var end = tbl.lastIndexOf(rows[rows.length - 1]) + rows[rows.length - 1].length;
-    report.activities = list.length;
-    return tbl.slice(0, start) + built + tbl.slice(end);
-  }
-
-  /** Sel peserta "Nama [Jabatan]": diisi berurutan; baris ditambah bila peserta lebih banyak. */
-  function fillParticipants(tbl, v, report) {
-    var rows = tbl.match(ROW_RE) || [];
-    var isSlot = function (c) { return /^nama\s*\[?jabatan\]?$/.test(cellText(c).toLowerCase().replace(/\s+/g, ' ').trim()); };
-    var idx = [];
-    rows.forEach(function (r, i) { if (cells(r).some(isSlot)) idx.push(i); });
-    if (!idx.length) return tbl;
-    var first = rows[idx[0]];
-    var firstCells = cells(first);
-    var slotCols = [];
-    firstCells.forEach(function (c, k) { if (isSlot(c)) slotCols.push(k); });
-    var perRow = slotCols.length;
-    var people = v.peserta;
-    var nRows = Math.max(1, Math.ceil(people.length / perRow));
-    var contRow = idx.length > 1 ? rows[idx[1]] : null;
-    var out = [];
-    for (var r = 0; r < nRows; r++) {
-      var base = r === 0 ? first : (contRow || first);
-      var baseCells = cells(base);
-      var newCells = baseCells.map(function (c, k) {
-        var slot = slotCols.indexOf(k);
-        if (slot === -1) {
-          if (r > 0 && !contRow && /<w:vMerge w:val="restart"\/>/.test(c)) {
-            return setCell(c.replace('<w:vMerge w:val="restart"/>', '<w:vMerge/>'), '<w:p>' + ((paras(c)[0] || '').match(/<w:pPr>[\s\S]*?<\/w:pPr>/) || [''])[0] + '</w:p>');
-          }
-          return c;
-        }
-        var src = firstCells[k]; // format dari baris pertama (tanpa coretan/format sisa)
-        var ps = paras(src);
-        var person = people[r * perRow + slot];
-        var name = person ? person.nama : '';
-        var title = person ? person.jabatan : '';
-        var xml = para(ps[0] || '<w:p></w:p>', [{ text: name }]);
-        if (ps.length > 1) xml += para(ps[1], [{ text: title ? '[' + title + ']' : '' }]);
-        else if (title) xml = para(ps[0], [{ text: name + '\n[' + title + ']' }]);
-        return setCell(c, xml);
-      });
-      out.push(cantSplit(replaceCells(base, newCells)));
-    }
-    var startPos = tbl.indexOf(first);
-    var last = rows[idx[idx.length - 1]];
-    var endPos = tbl.indexOf(last, startPos) + last.length;
-    report.participants = people.length;
-    return tbl.slice(0, startPos) + out.join('') + tbl.slice(endPos);
-  }
-
-  /** Judul "[JUDUL ...]" dan baris "Date : ... / Time : ... / Venue : ...". */
-  function fillHeaderFields(xml, v, report) {
-    return xml.replace(PARA_RE, function (p) {
-      var t = paraText(p).trim();
-      if (/^\[\s*judul[^\]]*\]$/i.test(t)) { report.title = true; return para(p, [{ text: v.title, bold: true }]); }
-      var m = /^(date|tanggal|time|waktu|jam|venue|tempat|lokasi)\s*:/i.exec(t);
-      if (!m) {
-        if (/^(tanggal|jam)$/i.test(t)) { // nilai di paragraf terpisah di bawah label "Date :"
-          report.date = true;
-          return para(p, [{ text: /^tanggal$/i.test(t) ? v.dateLong : (v.waktu || TO_CONFIRM) }]);
-        }
-        return p;
-      }
-      var key = m[1].toLowerCase();
-      var rest = t.slice(m[0].length).trim();
-      var value = /date|tanggal/.test(key) ? v.dateLong : /time|waktu|jam/.test(key) ? (v.waktu || TO_CONFIRM) : (v.tempat || TO_CONFIRM);
-      if (/date|tanggal/.test(key) && !rest) return p; // label saja; nilainya di paragraf berikut
-      report.info = true;
-      var label = t.slice(0, m[0].length).replace(/\s*:$/, '');
-      return para(p, [{ text: label, bold: true }, { text: ' : ' + value }]);
-    });
-  }
-
-  var SECTION_KEYS = {
-    keydecisions: 'keputusan', keputusan: 'keputusan', decisions: 'keputusan',
-    followups: 'followups', followup: 'followups', tindaklanjut: 'followups',
-    appendix: 'appendix', lampiran: 'appendix'
-  };
-
-  function ilvl(p) { var m = /<w:ilvl w:val="(\d+)"\/>/.exec(p); return m ? +m[1] : -1; }
-
-  /** Bagian Key Decisions / Follow-ups / Appendix: paragraf contoh diganti seluruh data. */
-  function fillSections(xml, v, report) {
-    var bodyStart = xml.indexOf('<w:body>') + '<w:body>'.length;
-    var sect = xml.lastIndexOf('<w:sectPr');
-    if (sect < bodyStart) sect = xml.lastIndexOf('</w:body>');
-    var body = xml.slice(bodyStart, sect);
-    // Pisah body menjadi blok tingkat atas (paragraf dan tabel).
-    var blocks = [];
-    var re = /<w:tbl>[\s\S]*?<\/w:tbl>|<w:p(?:\s[^>]*)?>(?:(?!<w:p[\s>])[\s\S])*?<\/w:p>|<w:p(?:\s[^>]*)?\/>/g;
-    var m, pos = 0;
-    while ((m = re.exec(body))) {
-      if (m.index > pos) blocks.push({ xml: body.slice(pos, m.index), raw: true });
-      blocks.push({ xml: m[0], para: m[0].indexOf('<w:p') === 0 });
-      pos = m.index + m[0].length;
-    }
-    if (pos < body.length) blocks.push({ xml: body.slice(pos), raw: true });
-    var heads = [];
-    blocks.forEach(function (b, i) {
-      if (!b.para) return;
-      var key = SECTION_KEYS[norm(paraText(b.xml))];
-      if (key && ilvl(b.xml) === -1) heads.push({ i: i, key: key });
-    });
-    if (!heads.length) return xml;
-    for (var h = heads.length - 1; h >= 0; h--) {
-      var from = heads[h].i + 1;
-      var to = h + 1 < heads.length ? heads[h + 1].i : blocks.length;
-      var content = blocks.slice(from, to);
-      // Sampel: paragraf berteks; paragraf kosong/raw di akhir bagian dipertahankan.
-      var lastText = -1;
-      content.forEach(function (b, k) { if (b.para && paraText(b.xml).trim()) lastText = k; });
-      if (lastText === -1) continue;
-      var samples = content.slice(0, lastText + 1).filter(function (b) { return b.para && paraText(b.xml).trim(); }).map(function (b) { return b.xml; });
-      var top = samples.filter(function (p) { return ilvl(p) <= 0; })[0] || samples[0];
-      var sub = samples.filter(function (p) { return ilvl(p) > ilvl(top); })[0] || null;
-      var built = buildSection(heads[h].key, v, top, sub);
-      report[heads[h].key] = true;
-      blocks.splice(from, lastText + 1, { xml: built, para: false });
-    }
-    return xml.slice(0, bodyStart) + blocks.map(function (b) { return b.xml; }).join('') + xml.slice(sect);
-  }
-
-  /** Butir dua tingkat: "Judul:" (tebal) lalu uraian di bawahnya; tanpa sub-tingkat: satu paragraf. */
-  function twoLevel(items, top, sub) {
-    return items.map(function (x) {
-      var lines = String(x.uraian || '').split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
-      if (!sub) return para(top, labelled(x.judul, lines.join(' ')));
-      if (!x.judul) return para(top, [{ text: lines.join(' ') }]);
-      return para(top, [{ text: x.judul + ':', bold: true }]) + lines.map(function (l) { return para(sub, [{ text: l }]); }).join('');
-    }).join('');
-  }
-
-  function buildSection(key, v, top, sub) {
-    if (key === 'keputusan') {
-      return v.keputusan.length ? twoLevel(v.keputusan, top, sub) : para(top, [{ text: emptyText('KEPUTUSAN') }]);
-    }
-    if (key === 'followups') {
-      var items = v.actionItems.map(actionSegs).concat(v.followUps.map(function (t) { return [{ text: t }]; }));
-      if (!items.length) return para(top, [{ text: emptyText('FOLLOW_UPS') }]);
-      return items.map(function (segs) { return para(top, segs); }).join('');
-    }
-    var appendix = v.appendix.slice();
-    if (v.perluKonfirmasi.length) appendix.push({ judul: TO_CONFIRM, uraian: v.perluKonfirmasi.join('\n') });
-    return appendix.length ? twoLevel(appendix, top, sub) : para(top, [{ text: emptyText('APPENDIX') }]);
-  }
-
-  /** Isi template berdasarkan strukturnya. Mengembalikan null bila struktur tidak dikenali. */
-  function fillStructured(xml, v) {
-    var report = {};
-    // Urutan penting: kolom judul/tanggal/waktu/tempat diisi sebelum data AI masuk ke dokumen,
-    // agar teks pembahasan yang kebetulan diawali "Tempat:" tidak ikut dianggap label.
-    xml = fillHeaderFields(xml, v, report);
-    xml = fillSections(xml, v, report);
-    xml = xml.replace(TBL_RE, function (tbl) {
-      tbl = fillParticipants(tbl, v, report);
-      return fillActivityTable(tbl, v, report);
-    });
-    var recognized = report.activities !== undefined || report.keputusan || report.followups || report.appendix;
-    return recognized ? { xml: xml, report: report } : null;
-  }
-
   /** Template tanpa placeholder dan tanpa struktur dikenal: tambahkan isi MoM di akhir dokumen. */
   function appendBlock(xml, v) {
     var b = function (text) { return '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">' + esc(text) + '</w:t></w:r></w:p>'; };
@@ -473,52 +248,112 @@ var Docx_ = (function () {
     return /^word\/(document|header\d*|footer\d*)\.xml$/.test(name);
   }
 
+  function sig(bytes, list) {
+    for (var i = 0; i < list.length; i++) if (((bytes[i] + 256) % 256) !== list[i]) return false;
+    return true;
+  }
+
   /**
    * Buka DOCX sebagai ZIP. Utilities.unzip hanya menerima blob bertipe application/zip,
-   * sedangkan file dari Drive bertipe DOCX; karena itu tipe salinan blob diganti dulu.
+   * sedangkan file dari Drive bertipe DOCX; karena itu salinan isi dibaca sebagai ZIP.
    * Isi file tidak diubah dan file asli di Drive tidak disentuh.
    */
-  function readZip(blob) {
-    var bytes = blob.getBytes();
-    if (!bytes || bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4B) {
-      throw new AppError_('template_invalid', 'File template bukan DOCX (isi file tidak berformat ZIP/Office Open XML). Unggah ulang file .docx dari Microsoft Word.');
+  function readZip(blobOrBytes) {
+    var bytes = Array.isArray(blobOrBytes) || (blobOrBytes && blobOrBytes.length !== undefined && !blobOrBytes.getBytes) ? blobOrBytes : blobOrBytes.getBytes();
+    if (!bytes || bytes.length < 4) throw new AppError_('template_invalid', 'File kosong atau terlalu kecil untuk menjadi DOCX.');
+    if (sig(bytes, [0xD0, 0xCF, 0x11, 0xE0])) {
+      throw new AppError_('template_invalid', 'File ini berformat Word lama (.doc) atau DOCX yang dilindungi kata sandi. Buka di Microsoft Word, hapus kata sandinya bila ada, lalu simpan sebagai "Word Document (.docx)".');
+    }
+    if (!sig(bytes, [0x50, 0x4B, 0x03, 0x04])) {
+      throw new AppError_('template_invalid', 'Isi file bukan DOCX (bukan paket Office Open XML). Mengganti ekstensi menjadi .docx tidak cukup; simpan ulang dari Microsoft Word sebagai .docx.');
     }
     try {
       return Utilities.unzip(Utilities.newBlob(bytes, 'application/zip', 'template.zip'));
     } catch (e) {
       console.warn('Unzip template gagal: ' + (e && e.message));
-      throw new AppError_('template_invalid', 'File template DOCX tidak bisa dibuka (ZIP rusak atau terenkripsi). Simpan ulang dari Microsoft Word sebagai .docx lalu unggah lagi.');
+      throw new AppError_('template_invalid', 'Paket ZIP di dalam file DOCX rusak atau tidak lengkap (mungkin unggahan terpotong). Simpan ulang dari Microsoft Word lalu unggah lagi.');
     }
   }
 
-  /** Isi template. templateBlob: DOCX. Mengembalikan Blob DOCX baru. */
-  function fill(templateBlob, v, fileName) {
-    var parts = readZip(templateBlob);
-    var hasDocument = false;
-    var hasPlaceholder = false;
-    var texts = {};
-    parts.forEach(function (part) {
-      if (!isTextPart(part.getName())) return;
-      var xml = part.getDataAsString('UTF-8');
-      texts[part.getName()] = xml;
-      if (part.getName() === 'word/document.xml') hasDocument = true;
-      if (/\{\{\s*[A-Z_]+\s*\}\}/.test(paraTextAll(xml))) hasPlaceholder = true;
-    });
-    if (!hasDocument) throw new AppError_('template_invalid', 'File template DOCX tidak memiliki isi dokumen (word/document.xml).');
+  function wellFormed(xml, name) {
+    try {
+      var root = XmlService.parse(xml).getRootElement();
+      return root.getName();
+    } catch (e) {
+      throw new AppError_('template_invalid', 'XML di dalam DOCX rusak (' + name + '): ' + String(e && e.message || '').slice(0, 120));
+    }
+  }
 
-    var mode = hasPlaceholder ? 'placeholder' : 'append';
-    var out = parts.map(function (part) {
+  /**
+   * Validasi DOCX berdasarkan isinya (bukan ekstensi): tanda tangan ZIP, isi paket,
+   * content type dokumen Word, XML dokumen utama, dan body. Placeholder tidak wajib ada.
+   * Mengembalikan bagian-bagian paket dan ringkasan isi.
+   */
+  function inspect(blobOrBytes) {
+    var parts = readZip(blobOrBytes);
+    var byName = {};
+    parts.forEach(function (p) { byName[p.getName()] = p; });
+    var ct = byName['[Content_Types].xml'];
+    if (!ct) throw new AppError_('template_invalid', 'File bukan dokumen Office: [Content_Types].xml tidak ada di dalam paket.');
+    var ctXml = ct.getDataAsString('UTF-8');
+    if (/macroEnabled/i.test(ctXml)) throw new AppError_('template_invalid', 'Dokumen ber-makro (.docm/.dotm) tidak didukung. Simpan sebagai "Word Document (.docx)".');
+    if (!/wordprocessingml\.(document|template)\.main\+xml/.test(ctXml)) {
+      throw new AppError_('template_invalid', 'File ini paket Office tetapi bukan dokumen Word (mungkin Excel atau PowerPoint).');
+    }
+    var doc = byName['word/document.xml'];
+    if (!doc) throw new AppError_('template_invalid', 'Bagian isi dokumen (word/document.xml) tidak ada di dalam file.');
+    var xml = doc.getDataAsString('UTF-8');
+    if (wellFormed(xml, 'word/document.xml') !== 'document' || xml.indexOf('<w:body') === -1) {
+      throw new AppError_('template_invalid', 'Isi dokumen tidak berformat WordprocessingML yang valid.');
+    }
+    var names = Object.keys(byName);
+    var texts = {};
+    var hasPlaceholder = false;
+    names.forEach(function (n) {
+      if (!isTextPart(n)) return;
+      var x = n === 'word/document.xml' ? xml : byName[n].getDataAsString('UTF-8');
+      if (n !== 'word/document.xml') wellFormed(x, n);
+      texts[n] = x;
+      if (/\{\{\s*[A-Z_]+\s*\}\}/.test(paraTextAll(x))) hasPlaceholder = true;
+    });
+    var info = {
+      parts: names.length,
+      tables: (xml.match(/<w:tbl>/g) || []).length,
+      paragraphs: (xml.match(/<w:p[\s>]/g) || []).length,
+      images: names.filter(function (n) { return /^word\/media\//.test(n); }).length,
+      headers: names.filter(function (n) { return /^word\/header\d*\.xml$/.test(n); }).length,
+      footers: names.filter(function (n) { return /^word\/footer\d*\.xml$/.test(n); }).length,
+      hasPlaceholder: hasPlaceholder
+    };
+    return { parts: parts, texts: texts, documentXml: xml, info: info };
+  }
+
+  /**
+   * Isi template. plan (opsional): rencana pemetaan tersimpan untuk template ini.
+   * Tanpa rencana: placeholder bila ada, lalu pola struktur, lalu ditambahkan di akhir.
+   */
+  function fill(templateBlob, v, fileName, plan) {
+    var pkg = inspect(templateBlob);
+    var mode;
+    var report = null;
+    var out = pkg.parts.map(function (part) {
       var name = part.getName();
-      if (!texts[name]) return part;
-      var xml = texts[name];
-      if (hasPlaceholder) {
+      if (!pkg.texts[name]) return part;
+      var xml = pkg.texts[name];
+      if (pkg.info.hasPlaceholder) {
+        mode = 'placeholder';
         xml = fillRepeatRows(xml, v);
         xml = normalizeParagraphs(xml);
         xml = fillParagraphs(xml, v);
       } else if (name === 'word/document.xml') {
-        var structured = fillStructured(xml, v);
-        if (structured) { xml = structured.xml; mode = 'structured'; }
-        else xml = appendBlock(xml, v);
+        var p = plan && plan.plan && !Mapper_.isEmptyPlan(plan.plan) ? plan.plan : null;
+        mode = p ? plan.source : 'heuristic';
+        if (!p) {
+          var model = Mapper_.parse(xml);
+          p = Mapper_.validate(model, Mapper_.heuristicPlan(model));
+        }
+        if (Mapper_.isEmptyPlan(p)) { mode = 'append'; xml = appendBlock(xml, v); }
+        else { var r = Mapper_.apply(xml, p, v); xml = r.xml; report = r.report; }
       } else {
         return part;
       }
@@ -527,6 +362,7 @@ var Docx_ = (function () {
     var zipped = Utilities.zip(out, fileName);
     var result = Utilities.newBlob(zipped.getBytes(), DOCX_MIME, fileName);
     result.fillMode = mode;
+    result.fillReport = report;
     return result;
   }
 
@@ -591,10 +427,6 @@ var Docx_ = (function () {
     return Utilities.zip(blobs, 'template-bawaan.docx');
   }
 
-  function activeTemplate() {
-    return Db_.findWhere('Templates', function (t) { return Util_.toBool(t.isActive) && t.docxFileId; })[0] || null;
-  }
-
   var MONTHS = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
   /** "2026-12-05" -> "5 Desember 2026". */
@@ -609,18 +441,7 @@ var Docx_ = (function () {
     return Utilities.formatDate(d, 'Asia/Jakarta', iso.length === 10 ? 'dd/MM/yyyy' : 'dd/MM/yyyy HH:mm') + (iso.length === 10 ? '' : ' WIB');
   }
 
-  /** Buat DOCX untuk satu meeting dari hasil tersimpan, simpan ke folder Generated MoM. */
-  function generateForMeeting(meeting) {
-    var result = Results_.load(meeting);
-    if (!result) throw new AppError_('not_ready', 'Hasil meeting belum tersedia.');
-    var template = activeTemplate();
-    var templateBlob = null;
-    if (template) {
-      try { templateBlob = DriveApp.getFileById(template.docxFileId).getBlob(); }
-      catch (e) { console.warn('Template aktif tidak bisa dibaca, memakai template bawaan: ' + e.message); template = null; }
-    }
-    if (!templateBlob) templateBlob = defaultTemplateBlob();
-
+  function valuesFor(meeting, result, template) {
     var owner = Db_.findById('Users', meeting.ownerId);
     var values = result.data;
     values.documentTitle = template && template.documentTitle ? template.documentTitle : 'Minutes of Meeting';
@@ -630,16 +451,33 @@ var Docx_ = (function () {
     values.dateLong = longDate(meeting.meetingDate);
     values.uploadedText = formatDate(meeting.uploadedAt);
     values.uploader = owner ? (owner.fullName || owner.username) : '';
+    return values;
+  }
 
-    var fileName = Util_.safeFileName('MoM - ' + meeting.title + ' - ' + meeting.meetingDate + '.docx');
-    var blob = fill(templateBlob, values, fileName);
+  /**
+   * Buat DOCX untuk satu meeting dari hasil tersimpan, simpan sebagai file baru di folder
+   * Generated MoM. templateId: template pilihan pengguna untuk export ini; kosong = template yang
+   * terakhir dipakai meeting ini bila masih tersedia, lalu template default, lalu template bawaan.
+   * Pilihan ini tidak mengubah template default. File export lama dengan template lain tidak
+   * disentuh; hanya file lama dengan template yang SAMA yang diganti (dibuat ulang).
+   */
+  function generateForMeeting(meeting, templateId) {
+    var result = Results_.load(meeting);
+    if (!result) throw new AppError_('not_ready', 'Hasil meeting belum tersedia.');
+    var chosen = Templates_.resolveForExport(templateId, meeting.templateId);
+    var values = valuesFor(meeting, result, chosen.template);
+    var tplName = chosen.template ? chosen.template.name : 'Template bawaan';
+    var fileName = Util_.safeFileName('MoM - ' + meeting.title + ' - ' + meeting.meetingDate + ' - ' + tplName + '.docx');
+    var blob = fill(chosen.blob, values, fileName, chosen.plan);
     var file = Drive_.folder('GENERATED_MOM').createFile(blob);
     var previous = meeting.momFileId;
+    var previousTemplate = meeting.templateId || '';
+    var newTemplateId = chosen.template ? chosen.template.id : '';
     Db_.withLock(function () {
-      Db_.update('Meetings', meeting.id, { momFileId: file.getId(), templateId: template ? template.id : '', updatedAt: Util_.nowIso() });
+      Db_.update('Meetings', meeting.id, { momFileId: file.getId(), templateId: newTemplateId, updatedAt: Util_.nowIso() });
     });
-    if (previous && previous !== file.getId()) Drive_.trash(previous);
-    return { fileId: file.getId(), templateId: template ? template.id : '' };
+    if (previous && previous !== file.getId() && previousTemplate === newTemplateId) Drive_.trash(previous);
+    return { fileId: file.getId(), fileName: fileName, templateId: newTemplateId, templateName: tplName, fillMode: blob.fillMode, report: blob.fillReport };
   }
 
   /**
@@ -648,8 +486,8 @@ var Docx_ = (function () {
    * Tidak menyimpan apa pun; file template tidak diubah.
    */
   function diagnose() {
-    var t = activeTemplate();
-    if (!t) return { ok: true, message: 'Tidak ada template aktif. Dokumen memakai template bawaan.' };
+    var t = Templates_.defaultTemplate();
+    if (!t) return { ok: true, message: 'Tidak ada template default. Dokumen memakai template bawaan.' };
     var info = { template: t.name, fileId: t.docxFileId, fileName: t.docxFileName };
     var file;
     try { file = DriveApp.getFileById(t.docxFileId); } catch (e) {
@@ -665,15 +503,16 @@ var Docx_ = (function () {
     info.firstBytes = bytes.slice(0, 4).map(function (b) { return ('0' + ((b + 256) % 256).toString(16)).slice(-2); }).join(' ');
     try { Utilities.unzip(blob); info.unzipOriginalBlob = 'berhasil'; } catch (e) { info.unzipOriginalBlob = 'gagal: ' + e.message; }
     try {
-      var parts = readZip(blob);
-      info.parts = parts.map(function (x) { return x.getName(); });
+      var pkg = inspect(blob);
+      info.parts = pkg.parts.map(function (x) { return x.getName(); });
+      info.docx = pkg.info;
       var sample = Results_.normalize({
         ringkasan: 'Uji.', peserta: [{ nama: 'Uji', jabatan: '' }],
         activities: [{ judul: 'Uji', uraian: 'Uji isi tabel.', pic: '', status: '', remarks: '' }],
         keputusan: [{ judul: 'Uji', uraian: 'Uji.' }], followUps: ['Uji.'], appendix: [], perluKonfirmasi: []
       });
       sample.title = 'Uji template'; sample.dateText = '01/01/2026'; sample.dateLong = '1 Januari 2026';
-      var out = fill(blob, sample, 'uji.docx');
+      var out = fill(blob, sample, 'uji.docx', Templates_.planFor(t));
       info.fillMode = out.fillMode;
       info.outputBytes = out.getBytes().length;
       Utilities.unzip(Utilities.newBlob(out.getBytes(), 'application/zip', 'uji.zip'));
@@ -685,5 +524,9 @@ var Docx_ = (function () {
     return { ok: true, info: info, message: 'Template "' + t.name + '" bisa dibaca dan diisi (mode: ' + info.fillMode + ').' };
   }
 
-  return { diagnose: diagnose, fill: fill, defaultTemplateBlob: defaultTemplateBlob, generateForMeeting: generateForMeeting, _paraText: paraText };
+  return {
+    diagnose: diagnose, fill: fill, inspect: inspect, defaultTemplateBlob: defaultTemplateBlob, generateForMeeting: generateForMeeting,
+    longDate: longDate, _paraText: paraText,
+    h: { esc: esc, para: para, runProps: runProps, cantSplit: cantSplit, paraText: paraText, paraTextAll: paraTextAll, actionSegs: actionSegs, actionText: actionText, TO_CONFIRM: TO_CONFIRM, NONE: NONE }
+  };
 })();

@@ -56,6 +56,7 @@ var Routes_ = {
   'meetings.download': { access: 'user', run: function (ctx, p) { return Meetings_.download(ctx.user, p); } },
   'meetings.result': { access: 'user', run: function (ctx, p) { return Results_.get(ctx.user, p && p.id); } },
   'meetings.saveResult': { access: 'user', run: function (ctx, p) { return Results_.update(ctx.user, p); } },
+  'meetings.export': { access: 'user', run: function (ctx, p) { return Meetings_.exportMom(ctx.user, p); } },
   'meetings.retry': { access: 'user', run: function (ctx, p) { return Processor_.retry(ctx.user, p && p.id); } },
 
   'users.list': { access: 'superadmin', run: function () { return Users_.list(); } },
@@ -67,6 +68,12 @@ var Routes_ = {
   'templates.upload': { access: 'superadmin', run: function (ctx, p) { return Templates_.upload(ctx.user, p); } },
   'templates.update': { access: 'superadmin', run: function (ctx, p) { return Templates_.update(ctx.user, p); } },
   'templates.setActive': { access: 'superadmin', run: function (ctx, p) { return Templates_.setActive(ctx.user, p); } },
+  'templates.setDefault': { access: 'superadmin', run: function (ctx, p) { return Templates_.setDefault(ctx.user, p); } },
+  'templates.replaceFile': { access: 'superadmin', run: function (ctx, p) { return Templates_.replaceFile(ctx.user, p); } },
+  'templates.remove': { access: 'superadmin', run: function (ctx, p) { return Templates_.remove(ctx.user, p); } },
+  'templates.analyze': { access: 'superadmin', run: function (ctx, p) { return Templates_.analyze(ctx.user, p); } },
+  'templates.detail': { access: 'superadmin', run: function (ctx, p) { return Templates_.detail(p); } },
+  'templates.options': { access: 'user', run: function (ctx, p) { return Templates_.options(ctx.user, p); } },
   'templates.uploadLogo': { access: 'superadmin', run: function (ctx, p) { return Templates_.uploadLogo(ctx.user, p); } },
 
   'logs.list': { access: 'superadmin', run: function (ctx, p) { return Log_.list(p); } },

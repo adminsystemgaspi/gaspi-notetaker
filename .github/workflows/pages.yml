@@ -1,8 +1,16 @@
-# Deploy frontend ke GitHub Pages. Hanya berjalan bila dijalankan manual (Actions > Run workflow),
-# sehingga tidak ada deploy otomatis sebelum backend siap. Lihat docs/GITHUB-PAGES.md.
+# Deploy frontend ke GitHub Pages setiap ada perubahan frontend di main (atau manual lewat
+# Actions > Run workflow). Backend tetap Google Apps Script; URL-nya di web.config.json.
+# Syarat sekali saja: Settings > Pages > Source = "GitHub Actions". Lihat docs/GITHUB-PAGES.md.
 name: Deploy frontend ke GitHub Pages
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/client/**'
+      - 'tools/build-web.js'
+      - 'web.config.json'
+      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:
@@ -26,9 +34,13 @@ jobs:
         run: npm test
       - name: Bangun frontend
         env:
-          # Atur di Settings > Secrets and variables > Actions > Variables. Bukan rahasia: URL /exec Web App.
+          # Opsional: variable GASPI_API_URL menimpa web.config.json. Bukan rahasia: URL /exec Web App.
           GASPI_API_URL: ${{ vars.GASPI_API_URL }}
         run: node tools/build-web.js
+      - name: Pastikan tidak ada secret atau localhost di hasil build
+        run: |
+          ! grep -RInE 'AIza[0-9A-Za-z_-]{20,}|GEMINI_API_KEY *[:=] *["'"'"'][^"'"'"']+|localhost|127\.0\.0\.1' web/
+      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web

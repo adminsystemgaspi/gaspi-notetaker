@@ -267,7 +267,13 @@ Transkrip per segmen diperiksa terhadap penanda waktunya. Baris yang berada di l
 
 ## 7b. Template DOCX
 
-Template diisi langsung di dalam file DOCX tanpa konversi ke Google Docs. Logo, font, ukuran teks, warna, border, margin, header, footer (termasuk nomor halaman), dan tata letak tidak berubah. File template asli hanya dibaca; setiap meeting menghasilkan file DOCX baru di folder Generated MoM. Ada tiga cara pengisian, dipilih otomatis.
+Superadmin bisa mengunggah **banyak template** di menu **Template**: unggah, beri nama dan deskripsi, lihat detail (isi dokumen dan pemetaan), aktifkan atau nonaktifkan, jadikan default, ganti file, analisis ulang, dan hapus. Pengguna memilih template setiap kali menekan **Unduh MoM** di halaman meeting; template default terpilih otomatis (atau template terakhir yang dipakai meeting itu bila masih aktif). Pilihan export tidak mengubah template default. Template nonaktif tampil tetapi tidak bisa dipilih. Menghapus template hanya menyembunyikannya dari daftar: file template dan dokumen MoM yang pernah dibuat tetap ada di Drive.
+
+Setiap file diperiksa berdasarkan isinya, bukan ekstensi: tanda tangan ZIP, isi paket Office, content type dokumen Word (bukan Excel/PowerPoint/.docm), dan XML dokumen utama. File .doc lama atau DOCX yang dilindungi kata sandi ditolak dengan pesan yang menjelaskan cara memperbaikinya. Placeholder tidak wajib ada.
+
+**Pemetaan oleh AI.** Saat template diunggah, diganti, atau dianalisis ulang, sistem membuat outline dokumen (judul bagian, paragraf, tabel per baris dan sel, label seperti "Date :") dan Gemini memetakan setiap bagian ke isi MoM secara semantik: ringkasan, poin pembahasan, catatan rinci, Activity / Development, keputusan, action item (PIC, deadline, hasil), follow-up, hal yang perlu dikonfirmasi, appendix, peserta, dan isian tanggal/waktu/tempat. Rencana pemetaan divalidasi (setiap bagian harus benar-benar ada dan bertipe cocok; yang tidak yakin dibiarkan) lalu disimpan per template, sehingga export tidak memanggil AI lagi. Bila AI tidak aktif atau gagal, pola struktur di bawah ini dipakai sebagai cadangan. Isi penting yang tidak punya tempat di template (pembahasan, keputusan, action item, follow-up) ditambahkan di akhir dokumen agar tidak hilang. Ringkasan pemetaan tampil di **Detail** template.
+
+Template diisi langsung di dalam file DOCX tanpa konversi ke Google Docs. Logo, font, ukuran teks, warna, border, margin, header, footer (termasuk nomor halaman), dan tata letak tidak berubah. File template asli hanya dibaca; setiap export menghasilkan file DOCX baru di folder Generated MoM.
 
 **A. Template berbentuk contoh MoM (seperti "Template MOM GTI").** Tidak perlu placeholder. Bagian dikenali dari strukturnya:
 

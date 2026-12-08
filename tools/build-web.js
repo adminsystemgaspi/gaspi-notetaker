@@ -2,11 +2,13 @@
 /**
  * Bangun frontend statis untuk GitHub Pages dari file client yang SAMA dengan Apps Script.
  *
- *   GASPI_API_URL="https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec" node tools/build-web.js
+ *   node tools/build-web.js                      (memakai apiUrl di web.config.json)
+ *   GASPI_API_URL="https://.../exec" node tools/build-web.js   (menimpa web.config.json)
  *
  * Hasil di folder web/ (tidak di-commit):
  *   web/index.html  halaman aplikasi (CSS dan JS di-inline dari src/client)
  *   web/config.js   alamat API backend (bukan rahasia, hanya URL publik Web App)
+ *   web/404.html    salinan index.html (rute memakai hash, jadi refresh tidak pernah 404)
  *   web/.nojekyll   agar GitHub Pages menyajikan file apa adanya
  *
  * Tidak ada API key atau secret di frontend. Semua secret tetap di Script Properties Apps Script.
@@ -51,16 +53,27 @@ function build(apiUrl, outDir) {
   ].join('\n    ');
   html = html.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n    ' + head);
 
+  if (!/^(localhost|127\.0\.0\.1)$/.test(api.hostname) && /localhost|127\.0\.0\.1/.test(html)) {
+    throw new Error('Build production masih memuat alamat localhost.');
+  }
   fs.mkdirSync(OUT, { recursive: true });
   fs.writeFileSync(path.join(OUT, 'index.html'), html);
+  fs.writeFileSync(path.join(OUT, '404.html'), html);
   fs.writeFileSync(path.join(OUT, 'config.js'), 'window.GASPI_CONFIG = ' + JSON.stringify({ apiUrl: api.href }) + ';\n');
   fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
   return { out: OUT, apiUrl: api.href };
 }
 
+/** URL API: variabel lingkungan GASPI_API_URL, atau apiUrl di web.config.json (bukan rahasia). */
+function configuredApiUrl() {
+  if (process.env.GASPI_API_URL) return process.env.GASPI_API_URL;
+  const f = path.join(ROOT, 'web.config.json');
+  return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')).apiUrl : '';
+}
+
 if (require.main === module) {
-  const r = build(process.env.GASPI_API_URL);
+  const r = build(configuredApiUrl());
   console.log('Frontend dibangun di ' + r.out + ' dengan API ' + r.apiUrl);
 }
 
-module.exports = { build };
+module.exports = { build, configuredApiUrl };

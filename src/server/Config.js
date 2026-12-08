@@ -114,7 +114,8 @@ var Config_ = {
     ],
     Templates: [
       'id', 'name', 'description', 'docxFileId', 'docxFileName', 'docxSizeBytes',
-      'documentTitle', 'logoFileId', 'logoFileName', 'isActive', 'uploadedBy', 'createdAt', 'updatedAt'
+      'documentTitle', 'logoFileId', 'logoFileName', 'isActive', 'uploadedBy', 'createdAt', 'updatedAt',
+      'isDefault', 'deletedAt', 'mappingFileId', 'mappingSource', 'mappingSummary', 'analyzedAt', 'docxInfo'
     ],
     ActivityLogs: [
       'id', 'timestamp', 'userId', 'username', 'action', 'status', 'targetType', 'targetId', 'details'

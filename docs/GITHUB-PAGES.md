@@ -4,12 +4,14 @@
 
 | Bagian | Status |
 |---|---|
-| Frontend bisa berjalan tanpa Apps Script (build statis) | **Siap**, diuji lokal dari origin berbeda: login, unggah, proses, edit hasil, unduh DOCX |
-| API backend untuk frontend di luar Apps Script (`doPost`) | **Siap di kode**, tetapi belum bisa dipakai dari GitHub Pages |
-| Akses deployment Web App | **Belum sesuai.** Sekarang "Only myself". GitHub Pages butuh "Anyone" (lihat langkah 1) |
-| Workflow deploy GitHub Pages | **Disiapkan**, hanya jalan bila dijalankan manual. GitHub Pages belum diaktifkan di repository |
+| Frontend statis (build dari file client yang sama dengan Apps Script) | **Siap**, diuji lokal dari origin berbeda: login, unggah, proses, kelola template, pilih template, unduh DOCX |
+| API backend untuk frontend di luar Apps Script (`doPost`) | **Siap di kode** dan sudah ter-deploy |
+| URL API production | Tersimpan di `web.config.json` (bukan rahasia) |
+| Workflow deploy GitHub Pages | **Siap**: jalan otomatis setiap ada perubahan frontend di `main`, atau manual |
+| GitHub Pages di repository | **Perlu diaktifkan pemilik** (langkah 2) |
+| Akses deployment Web App | **Perlu keputusan pemilik**: sekarang "Only myself"; GitHub Pages butuh "Anyone" (langkah 1) |
 
-Jadi aplikasi **belum siap diakses lewat GitHub Pages** sampai langkah 1 sampai 4 di bawah dilakukan dan diuji.
+Alamat GitHub Pages setelah aktif: **https://adminsystemgaspi.github.io/gaspi-notetaker/**
 
 ## Arsitektur setelah migrasi
 
@@ -74,7 +76,8 @@ Satu endpoint: `POST https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec`
 
 | Nama | Tempat | Rahasia? | Isi |
 |---|---|---|---|
-| `GASPI_API_URL` | GitHub: Settings > Secrets and variables > Actions > **Variables** | Tidak | URL `/exec` Web App |
+| `apiUrl` di `web.config.json` | Repository | Tidak | URL `/exec` Web App production (bisa ditimpa variable Actions `GASPI_API_URL`) |
+| `GEMINI_FALLBACK_MODEL` | Script Properties | Tidak | Model cadangan saat model utama 503 |
 | `GEMINI_API_KEY` | Script Properties Apps Script | **Ya** | API key dari aistudio.google.com |
 | `GEMINI_MODEL` | Script Properties | Tidak | Opsional, default `gemini-3.5-flash-lite` |
 | `WORKER_API_KEY` | Script Properties | **Ya** | Hanya untuk AI Worker opsional |
@@ -82,15 +85,16 @@ Satu endpoint: `POST https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec`
 
 Tidak ada secret di frontend maupun repository. `config.js` hanya berisi URL publik Web App.
 
-## Langkah migrasi
+## Langkah aktivasi (sekali saja, oleh pemilik)
 
-1. **Ubah akses deployment** (perlu keputusan pemilik): Deploy > Manage deployments > edit > Who has access: **Anyone**. Tanpa ini, browser di GitHub Pages diarahkan ke halaman login Google dan permintaan API gagal. Setelah diubah, halaman login aplikasi bisa dibuka siapa pun yang tahu URL. Perlindungan akses sepenuhnya oleh login aplikasi.
-2. **Isi variable** `GASPI_API_URL` di GitHub (bagian Konfigurasi).
-3. **Aktifkan GitHub Pages**: Settings > Pages > Build and deployment > Source: **GitHub Actions**.
-4. **Jalankan workflow**: Actions > "Deploy frontend ke GitHub Pages" > Run workflow. Workflow menjalankan tes, membangun `web/`, lalu menerbitkannya.
-5. **Uji** alamat GitHub Pages: masuk, unggah rekaman pendek, tunggu selesai, unduh DOCX, buka di Word.
+1. **Ubah akses deployment** Web App: Deploy > Manage deployments > edit (ikon pensil) > Who has access: **Anyone** > Deploy. Tanpa ini, browser di GitHub Pages diarahkan ke halaman login Google dan setiap panggilan API gagal. Setelah diubah, halaman login aplikasi bisa dibuka siapa pun yang tahu URL-nya; data tetap dilindungi login aplikasi (akun, kata sandi, batas percobaan, peran). Web App tetap berjalan sebagai akun pemilik ("Execute as: Me").
+2. **Aktifkan GitHub Pages**: repository > Settings > Pages > Build and deployment > Source: **GitHub Actions**.
+3. **Jalankan workflow** sekali: Actions > "Deploy frontend ke GitHub Pages" > Run workflow. Berikutnya workflow berjalan otomatis setiap ada perubahan frontend di `main`. Workflow menjalankan semua tes, membangun `web/`, memastikan tidak ada secret atau localhost, lalu menerbitkannya.
+4. **Uji** https://adminsystemgaspi.github.io/gaspi-notetaker/ : masuk, unggah rekaman pendek, tunggu selesai, unduh MoM dengan beberapa template, buka di Word.
 
-Alamat Web App Apps Script tetap berfungsi seperti sekarang, jadi kedua alamat bisa dipakai bersamaan selama masa peralihan.
+Alamat Web App Apps Script tetap berfungsi, jadi kedua alamat bisa dipakai bersamaan.
+
+Bila URL deployment berubah (deployment baru), ubah `apiUrl` di `web.config.json` lalu push; workflow membangun ulang frontend.
 
 ## Mencoba secara lokal
 

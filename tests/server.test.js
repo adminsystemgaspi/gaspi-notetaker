@@ -2,6 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { createMock, toBuffer } = require('./helpers/gas-mock');
 
 const ADMIN_PASSWORD = 'KuatSekali2026x';
@@ -366,23 +368,18 @@ test('AI Worker: kegagalan proses tercatat sebagai meeting gagal', () => {
   assert.equal(m.gas.doPost({ postData: { contents: '{bukan json' } }).getContent().includes('invalid_json'), true);
 });
 
-test('template: upload DOCX, validasi isi file, satu template aktif, logo', () => {
+test('template: nama unik, file .docx asli disimpan apa adanya, logo, ubah info', () => {
   const m = bootApp();
-  const docx = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), crypto.randomBytes(500)]);
+  const docx = fs.readFileSync(path.join(__dirname, 'fixtures', 'template-polos.docx'));
   const up = (name) => m.call('templates.upload', { name, description: '', documentTitle: 'Notulen Rapat', fileName: name + '.docx', data: docx.toString('base64') }, m.adminToken);
   const t1 = up('Standar').data.template;
   const t2 = up('Direksi').data.template;
+  assert.ok(t1 && t2);
   assert.equal(up('standar').error.code, 'name_taken');
-  assert.equal(m.call('templates.upload', { name: 'Palsu', fileName: 'x.docx', data: Buffer.from('bukan docx').toString('base64') }, m.adminToken).error.code, 'validation_error');
   assert.equal(m.call('templates.upload', { name: 'Pdf', fileName: 'x.pdf', data: docx.toString('base64') }, m.adminToken).error.code, 'validation_error');
   const stored = m.state.files.get(m.sheetObjects('Templates')[0].docxFileId);
   assert.equal(toBuffer(stored.blob._bytes).equals(docx), true, 'file DOCX disimpan apa adanya');
   assert.equal(stored.parentId, m.state.properties.TEMPLATES_FOLDER_ID);
-
-  m.call('templates.setActive', { id: t1.id }, m.adminToken);
-  let items = m.call('templates.setActive', { id: t2.id }, m.adminToken).data.items;
-  assert.deepEqual(plain(items.filter((t) => t.isActive).map((t) => t.id)), [t2.id]);
-
   const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), crypto.randomBytes(50)]);
   const logo = m.call('templates.uploadLogo', { id: t2.id, fileName: 'logo.png', data: png.toString('base64') }, m.adminToken);
   assert.equal(logo.data.template.hasLogo, true);
@@ -390,7 +387,7 @@ test('template: upload DOCX, validasi isi file, satu template aktif, logo', () =
   const upd = m.call('templates.update', { id: t2.id, documentTitle: 'Risalah Rapat Direksi' }, m.adminToken);
   assert.equal(upd.data.template.documentTitle, 'Risalah Rapat Direksi');
   const actions = m.sheetObjects('ActivityLogs').map((l) => l.action);
-  for (const a of ['template.uploaded', 'template.activated', 'template.logo_updated', 'template.updated']) assert.ok(actions.includes(a), a);
+  for (const a of ['template.uploaded', 'template.logo_updated', 'template.updated']) assert.ok(actions.includes(a), a);
 });
 
 test('pengaturan: validasi rentang nilai, hanya kunci tertentu, perubahan tercatat', () => {

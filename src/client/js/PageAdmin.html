@@ -118,6 +118,16 @@
     }
 
     // ================= Template =================
+    var MAX_TEMPLATE = 10 * 1048576;
+
+    function docxInfoText(info) {
+      if (!info) return '';
+      var parts = [info.tables + ' tabel', info.paragraphs + ' paragraf'];
+      if (info.images) parts.push(info.images + ' gambar');
+      if (info.headers || info.footers) parts.push('header/footer');
+      return parts.join(', ');
+    }
+
     App.pages.templates = function (container, ctx) {
       return App.api('templates.list').then(function (data) {
         if (ctx.stale()) return;
@@ -125,42 +135,52 @@
         var addBtn = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('upload') + '<span>Unggah template</span>' });
         addBtn.addEventListener('click', templateUploadDialog);
         container.appendChild(el('div', { class: 'page-head' }, [
-          el('div', {}, [el('h1', {}, 'Template dokumen'), el('p', {}, 'Template DOCX untuk dokumen MoM. Hanya satu template yang aktif dalam satu waktu.')]),
+          el('div', {}, [el('h1', {}, 'Template dokumen'), el('p', {}, 'Template DOCX untuk dokumen MoM. Pengguna memilih template saat mengunduh MoM; template default terpilih otomatis.')]),
           addBtn
         ]));
         if (!data.items.length) {
-          container.appendChild(App.emptyState('Belum ada template', 'Unggah template DOCX yang biasa dipakai untuk notulen rapat. File disimpan apa adanya.'));
+          container.appendChild(App.emptyState('Belum ada template', 'Unggah template DOCX yang biasa dipakai untuk notulen rapat. Sampai ada template, dokumen memakai template bawaan.'));
           return;
         }
         var tbody = el('tbody');
         data.items.forEach(function (t) {
           var actions = el('div', { class: 'actions' });
-          if (!t.isActive) {
-            var activate = el('button', { class: 'btn btn--sm', type: 'button' }, 'Jadikan aktif');
-            activate.addEventListener('click', function () {
+          var detail = el('button', { class: 'btn btn--sm', type: 'button' }, 'Detail');
+          detail.addEventListener('click', function () { templateDetailDialog(t.id); });
+          actions.appendChild(detail);
+          if (!t.isDefault && t.isActive) {
+            var makeDefault = el('button', { class: 'btn btn--sm', type: 'button' }, 'Jadikan default');
+            makeDefault.addEventListener('click', function () {
               App.confirm({
-                title: 'Jadikan "' + t.name + '" template aktif?',
-                description: 'Dokumen MoM berikutnya akan memakai template ini. Template aktif sebelumnya menjadi tidak aktif.',
-                confirmLabel: 'Jadikan aktif',
-                action: function () { return App.api('templates.setActive', { id: t.id }); }
-              }).then(function () { App.toast('Template aktif diperbarui.'); App.render(); });
+                title: 'Jadikan "' + t.name + '" template default?',
+                description: 'Template default terpilih otomatis saat pengguna mengunduh MoM dan dipakai untuk dokumen yang dibuat setelah pemrosesan selesai. Dokumen yang sudah dibuat tidak berubah.',
+                confirmLabel: 'Jadikan default',
+                action: function () { return App.api('templates.setDefault', { id: t.id }); }
+              }).then(function () { App.toast('Template default diperbarui.'); App.render(); });
             });
-            actions.appendChild(activate);
+            actions.appendChild(makeDefault);
           }
-          var edit = el('button', { class: 'btn btn--sm', type: 'button' }, 'Ubah info');
-          edit.addEventListener('click', function () { templateEditDialog(t); });
-          actions.appendChild(edit);
+          if (!t.isDefault) {
+            var toggle = el('button', { class: 'btn btn--sm', type: 'button' }, t.isActive ? 'Nonaktifkan' : 'Aktifkan');
+            toggle.addEventListener('click', function () {
+              App.busy(toggle, App.api('templates.setActive', { id: t.id, active: !t.isActive }))
+                .then(function () { App.toast(t.isActive ? 'Template dinonaktifkan. Template ini tidak bisa dipilih untuk export baru.' : 'Template diaktifkan.'); App.render(); })
+                .catch(function (err) { App.toast(err.message, 'error'); });
+            });
+            actions.appendChild(toggle);
+          }
+          var status = t.isDefault ? el('span', { class: 'status status--ok' }, 'Default')
+            : el('span', { class: 'status status--' + (t.isActive ? 'progress' : 'off') }, t.isActive ? 'Aktif' : 'Nonaktif');
           tbody.appendChild(el('tr', {}, [
-            el('td', {}, [el('div', { class: 'cell-title' }, t.name), el('div', { class: 'cell-sub' }, t.docxFileName + ' (' + App.fmt.bytes(t.docxSizeBytes) + ')')]),
-            el('td', { 'data-label': 'Judul dokumen' }, t.documentTitle || '-'),
-            el('td', { 'data-label': 'Logo' }, t.hasLogo ? t.logoFileName : 'Belum ada'),
-            el('td', {}, el('span', { class: 'status status--' + (t.isActive ? 'ok' : 'off') }, t.isActive ? 'Aktif' : 'Tidak aktif')),
+            el('td', {}, [el('div', { class: 'cell-title' }, t.name), el('div', { class: 'cell-sub' }, t.description || t.docxFileName)]),
+            el('td', { 'data-label': 'Format' }, [el('div', {}, t.formatLabel), el('div', { class: 'cell-sub' }, docxInfoText(t.docxInfo))]),
+            el('td', { 'data-label': 'Status' }, status),
             el('td', { 'data-label': 'Diunggah', class: 'num' }, App.fmt.date(t.createdAt) + (t.uploadedBy ? ' oleh ' + t.uploadedBy : '')),
             el('td', { class: 'right' }, actions)
           ]));
         });
         container.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table table--stack' }, [
-          el('thead', {}, el('tr', {}, ['Template', 'Judul dokumen', 'Logo', 'Status', 'Diunggah', ''].map(function (h) { return el('th', { scope: 'col' }, h); }))),
+          el('thead', {}, el('tr', {}, ['Template', 'Format', 'Status', 'Diunggah', ''].map(function (h) { return el('th', { scope: 'col' }, h); }))),
           tbody
         ])));
       });
@@ -171,32 +191,104 @@
       return App.readSliceBase64(file);
     }
 
+    function analysisBlock(lines, aiError) {
+      return el('div', { class: 'mapping' }, [
+        el('h3', {}, 'Pemetaan isi MoM ke template'),
+        el('ul', {}, (lines || []).map(function (l) { return el('li', {}, l); }))
+      ].concat(aiError && !(lines || []).some(function (l) { return l.indexOf(aiError) !== -1; }) ? [el('p', { class: 'muted' }, 'Analisis AI: ' + aiError)] : []));
+    }
+
+    function showAnalysis(title, res) {
+      App.dialog({
+        title: title,
+        description: 'Periksa ringkasan pemetaan di bawah. Bagian template yang tidak dikenali dibiarkan apa adanya.',
+        body: analysisBlock(res.analysis.summary, res.analysis.aiError), wide: true,
+        actions: [el('button', { class: 'btn btn--primary', type: 'button', onclick: function () { App.closeDialog(); App.render(); } }, 'Selesai')]
+      });
+    }
+
     function templateUploadDialog() {
       var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
       var name = el('input', { class: 'input', id: 't-name', maxlength: 120 });
       var docTitle = el('input', { class: 'input', id: 't-title', maxlength: 200, placeholder: 'Contoh: Notulen Rapat' });
       var desc = el('textarea', { class: 'textarea', id: 't-desc', maxlength: 500 });
       var file = el('input', { class: 'input', id: 't-file', type: 'file', accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
-      var save = el('button', { class: 'btn btn--primary', type: 'submit', form: 'tpl-form' }, 'Unggah');
+      var save = el('button', { class: 'btn btn--primary', type: 'submit', form: 'tpl-form' }, 'Unggah dan analisis');
       var form = el('form', { id: 'tpl-form', novalidate: true }, [
         errorBox,
         App.field('Nama template', name),
-        App.field('Judul dokumen', docTitle, 'Judul yang akan tercetak di dokumen MoM.'),
-        App.field('Keterangan', desc, 'Opsional.'),
-        App.field('File DOCX', file, 'Maksimal 10 MB. Isi file tidak diubah.')
+        App.field('Deskripsi', desc, 'Tampil saat pengguna memilih template. Contoh: "MoM rapat mingguan GTI".'),
+        App.field('Judul dokumen', docTitle, 'Opsional. Dipakai bila template punya isian judul dokumen.'),
+        App.field('File DOCX', file, 'Maksimal 10 MB. Isi file diperiksa (bukan hanya ekstensi) dan tidak diubah. Struktur template dianalisis AI, biasanya 10 sampai 40 detik.')
       ]);
       form.addEventListener('submit', function (e) {
         e.preventDefault();
         var f = file.files && file.files[0];
         if (!name.value.trim()) return App.formError(errorBox, { message: 'Isi nama template.' });
         if (!f) return App.formError(errorBox, { message: 'Pilih file DOCX.' });
-        var work = readWholeFile(f, 10 * 1048576, 'File template').then(function (b64) {
+        var work = readWholeFile(f, MAX_TEMPLATE, 'File template').then(function (b64) {
           return App.api('templates.upload', { name: name.value, documentTitle: docTitle.value, description: desc.value, fileName: f.name, data: b64 });
         });
-        App.busy(save, work).then(function () { App.closeDialog(); App.toast('Template berhasil diunggah.'); App.render(); })
+        App.busy(save, work).then(function (res) { App.toast('Template berhasil diunggah.'); showAnalysis('Template "' + res.template.name + '" siap dipakai', res); })
           .catch(function (err) { App.formError(errorBox, err); });
       });
       App.dialog({ title: 'Unggah template', body: form, wide: true, actions: [el('button', { class: 'btn', type: 'button', onclick: App.closeDialog }, 'Batal'), save] });
+    }
+
+    function templateDetailDialog(id) {
+      App.api('templates.detail', { id: id }).then(function (data) {
+        var t = data.template;
+        var dl = el('dl', { class: 'dl' });
+        [['File', t.docxFileName + ' (' + App.fmt.bytes(t.docxSizeBytes) + ')'], ['Isi dokumen', docxInfoText(t.docxInfo) || '-'], ['Format', t.formatLabel],
+          ['Dianalisis', t.analyzedAt ? App.fmt.dateTime(t.analyzedAt) : 'Belum'], ['Judul dokumen', t.documentTitle || '-'], ['Logo tambahan', t.hasLogo ? t.logoFileName : '-'],
+          ['Status', t.isDefault ? 'Default' : t.isActive ? 'Aktif' : 'Nonaktif'], ['Deskripsi', t.description || '-']]
+          .forEach(function (r) { dl.appendChild(el('dt', {}, r[0])); dl.appendChild(el('dd', {}, r[1])); });
+        var edit = el('button', { class: 'btn', type: 'button' }, 'Ubah info');
+        edit.addEventListener('click', function () { templateEditDialog(t); });
+        var replace = el('button', { class: 'btn', type: 'button' }, 'Ganti file');
+        replace.addEventListener('click', function () { templateReplaceDialog(t); });
+        var analyze = el('button', { class: 'btn', type: 'button' }, 'Analisis ulang');
+        analyze.addEventListener('click', function () {
+          App.busy(analyze, App.api('templates.analyze', { id: t.id }))
+            .then(function (res) { App.toast('Analisis selesai.'); showAnalysis('Hasil analisis "' + t.name + '"', res); })
+            .catch(function (err) { App.toast(err.message, 'error'); });
+        });
+        var del = el('button', { class: 'btn btn--danger', type: 'button' }, 'Hapus');
+        del.addEventListener('click', function () {
+          App.confirm({
+            title: 'Hapus template "' + t.name + '"?',
+            description: 'Template hilang dari daftar dan tidak bisa dipilih lagi. Dokumen MoM yang sudah pernah dibuat dengan template ini tidak berubah, dan file template tetap tersimpan di Google Drive.' + (t.isDefault ? ' Template ini default; template aktif lain (atau template bawaan) akan menjadi default.' : ''),
+            confirmLabel: 'Hapus template', danger: true,
+            action: function () { return App.api('templates.remove', { id: t.id }); }
+          }).then(function (r) { App.toast('Template dihapus. Default sekarang: ' + r.newDefault + '.'); App.render(); });
+        });
+        App.dialog({
+          title: t.name, wide: true,
+          body: el('div', {}, [dl, analysisBlock(t.mappingSummary, t.aiError)]),
+          actions: [del, analyze, replace, edit, el('button', { class: 'btn btn--primary', type: 'button', onclick: App.closeDialog }, 'Tutup')]
+        });
+      }).catch(function (err) { App.toast(err.message, 'error'); });
+    }
+
+    function templateReplaceDialog(t) {
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var file = el('input', { class: 'input', id: 'tr-file', type: 'file', accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+      var save = el('button', { class: 'btn btn--primary', type: 'submit', form: 'tpl-rep-form' }, 'Ganti dan analisis');
+      var form = el('form', { id: 'tpl-rep-form', novalidate: true }, [
+        errorBox,
+        App.field('File DOCX baru', file, 'File lama tetap disimpan di Google Drive. Dokumen MoM yang sudah dibuat tidak berubah.')
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var f = file.files && file.files[0];
+        if (!f) return App.formError(errorBox, { message: 'Pilih file DOCX.' });
+        var work = readWholeFile(f, MAX_TEMPLATE, 'File template').then(function (b64) {
+          return App.api('templates.replaceFile', { id: t.id, fileName: f.name, data: b64 });
+        });
+        App.busy(save, work).then(function (res) { App.toast('File template diganti.'); showAnalysis('Template "' + t.name + '" diperbarui', res); })
+          .catch(function (err) { App.formError(errorBox, err); });
+      });
+      App.dialog({ title: 'Ganti file "' + t.name + '"', body: form, wide: true, actions: [el('button', { class: 'btn', type: 'button', onclick: App.closeDialog }, 'Batal'), save] });
     }
 
     function templateEditDialog(t) {
@@ -209,8 +301,8 @@
       var form = el('form', { id: 'tpl-edit-form', novalidate: true }, [
         errorBox,
         App.field('Nama template', name),
+        App.field('Deskripsi', desc),
         App.field('Judul dokumen', docTitle),
-        App.field('Keterangan', desc),
         App.field('Logo', logo, (t.hasLogo ? 'Logo saat ini: ' + t.logoFileName + '. ' : '') + 'PNG atau JPG, maksimal 2 MB. Kosongkan bila tidak diganti.')
       ]);
       form.addEventListener('submit', function (e) {
@@ -235,6 +327,8 @@
       'user.deactivated': 'Menonaktifkan akun', 'user.password_reset': 'Reset kata sandi akun',
       'meeting.uploaded': 'Mengunggah meeting', 'meeting.downloaded': 'Mengunduh hasil meeting',
       'template.uploaded': 'Mengunggah template', 'template.updated': 'Mengubah template', 'template.activated': 'Mengaktifkan template',
+      'template.deactivated': 'Menonaktifkan template', 'template.default_set': 'Mengganti template default', 'template.deleted': 'Menghapus template',
+      'template.file_replaced': 'Mengganti file template', 'template.analyzed': 'Menganalisis template', 'meeting.exported': 'Mengekspor MoM',
       'template.logo_updated': 'Mengganti logo template', 'settings.updated': 'Mengubah pengaturan',
       'worker.claimed': 'AI Worker mengambil antrean', 'worker.result_uploaded': 'AI Worker mengunggah hasil',
       'worker.completed': 'AI Worker menyelesaikan proses', 'worker.failed': 'AI Worker gagal memproses',

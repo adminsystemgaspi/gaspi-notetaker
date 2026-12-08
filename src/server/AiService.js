@@ -358,6 +358,7 @@ var Ai_ = (function () {
     estimateDurationSec: estimateDurationSec,
     transcribeSegment: transcribeSegment,
     analyzeOverview: analyzeOverview,
+    generateJson: runJson,
     analyzeOutcomes: analyzeOutcomes,
     listModels: listModels,
     mmss: mmss

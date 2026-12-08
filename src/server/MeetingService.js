@@ -197,6 +197,25 @@ var Meetings_ = (function () {
     return file;
   }
 
+  /**
+   * Export MoM dengan template pilihan (per export, tidak mengubah template default).
+   * Mengembalikan file DOCX baru untuk diunduh.
+   */
+  function exportMom(user, payload) {
+    payload = payload || {};
+    var m = getAccessible(user, payload.meetingId);
+    if (m.status !== Config_.MEETING_STATUS.COMPLETED || !m.resultFileId) {
+      throw new AppError_('not_ready', 'Hasil meeting belum selesai diproses.');
+    }
+    var r = Docx_.generateForMeeting(m, String(payload.templateId || ''));
+    Log_.write({ action: 'meeting.exported', userId: user.id, username: user.username, targetType: 'meeting', targetId: m.id, details: { templateId: r.templateId || 'builtin', template: r.templateName, mode: r.fillMode } });
+    var file = Drive_.readForDownload(r.fileId);
+    file.templateName = r.templateName;
+    file.templateId = r.templateId || Templates_.BUILTIN_ID;
+    file.appended = r.report ? r.report.appended : [];
+    return file;
+  }
+
   /** Ringkasan untuk dashboard. Angka dihitung dari sheet sesuai hak akses user. */
   function stats(user) {
     var rows = visibleMeetings(user);
@@ -219,6 +238,7 @@ var Meetings_ = (function () {
     cancelUpload: cancelUpload,
     download: download,
     stats: stats,
-    canAccess: canAccess
+    canAccess: canAccess,
+    exportMom: exportMom
   };
 })();

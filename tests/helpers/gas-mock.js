@@ -354,6 +354,12 @@ function createMock(options = {}) {
       let text;
       if (body.generationConfig && body.generationConfig.responseMimeType === 'application/json') {
         const props = Object.keys((body.generationConfig.responseSchema || {}).properties || {});
+        if (props.includes('participantGrids')) {
+          g.templatePrompts = (g.templatePrompts || []).concat(prompt);
+          const plan = typeof g.templatePlan === 'function' ? g.templatePlan(prompt) : null;
+          const out = plan || { values: [], sections: [], tables: [], participantGrids: [], notes: '' };
+          return response(200, JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
+        }
         const part = props.includes('activities') ? 'overview' : 'outcomes';
         g.lastSummaryPrompt = prompt;
         g.analysisCalls = (g.analysisCalls || []).concat(part);
@@ -423,7 +429,33 @@ function createMock(options = {}) {
     error: (...a) => state.logs.push(['error', a.join(' ')])
   };
 
+  // XmlService.parse: pemeriksaan well-formed sederhana (tumpukan tag), seperti Apps Script yang
+  // melempar galat untuk XML rusak. Mengembalikan elemen root dengan getName() (nama lokal).
+  const XmlService = {
+    parse(xml) {
+      const body = String(xml).replace(/<\?[\s\S]*?\?>/g, '').replace(/<!--[\s\S]*?-->/g, '').replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, '');
+      const re = /<(\/?)([A-Za-z_][\w.:-]*)((?:\s+[\w.:-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|<|>/g;
+      const stack = [];
+      let root = null, m;
+      while ((m = re.exec(body))) {
+        if (m[0] === '<' || m[0] === '>') { if (m[0] === '<') throw new Error('Malformed markup at ' + m.index); continue; }
+        const [, closing, name, , self] = m;
+        if (closing) {
+          if (stack.pop() !== name) throw new Error('Mismatched end tag </' + name + '>');
+        } else {
+          if (!root) root = name;
+          else if (!stack.length) throw new Error('Content is not allowed after root element');
+          if (!self) stack.push(name);
+        }
+      }
+      if (stack.length || !root) throw new Error('Premature end of file.');
+      const local = root.includes(':') ? root.split(':')[1] : root;
+      return { getRootElement: () => ({ getName: () => local }) };
+    }
+  };
+
   const sandbox = {
+    XmlService,
     console: options.verbose ? console : capturedConsole,
     SpreadsheetApp, DriveApp, Utilities, UrlFetchApp, LockService, HtmlService, ContentService,
     PropertiesService: { getScriptProperties: () => scriptProperties },

@@ -223,6 +223,59 @@
       container.appendChild(form);
     }
 
+    /**
+     * Pilih template untuk export MoM. Pilihan berlaku untuk export ini saja dan tidak mengubah
+     * template default. Template nonaktif tampil tetapi tidak bisa dipilih.
+     */
+    function exportDialog(m, trigger) {
+      App.busy(trigger, App.api('templates.options', { meetingId: m.id })).then(function (data) {
+        var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+        var selected = data.selectedId;
+        var list = el('div', { class: 'choice-list', role: 'radiogroup', 'aria-label': 'Template dokumen' });
+        data.items.forEach(function (t) {
+          var input = el('input', { type: 'radio', name: 'mom-template', value: t.id, disabled: !t.available });
+          if (t.id === selected) input.checked = true;
+          input.addEventListener('change', function () { selected = t.id; });
+          var tags = [];
+          if (t.isDefault) tags.push(el('span', { class: 'tag' }, 'Default'));
+          if (t.id === data.lastTemplateId) tags.push(el('span', { class: 'tag tag--muted' }, 'Terakhir dipakai'));
+          if (!t.available) tags.push(el('span', { class: 'tag tag--muted' }, 'Nonaktif'));
+          list.appendChild(el('label', { class: 'choice' + (t.available ? '' : ' choice--disabled') }, [
+            input,
+            el('span', { class: 'choice__body' }, [
+              el('span', { class: 'choice__title' }, [el('span', {}, t.name)].concat(tags)),
+              t.description ? el('span', { class: 'choice__desc' }, t.description) : null,
+              el('span', { class: 'choice__meta' }, [t.format, t.mapping].filter(Boolean).join(' \u2022 '))
+            ])
+          ]));
+        });
+        var go = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('download') + '<span>Buat dan unduh</span>' });
+        go.addEventListener('click', function () {
+          App.formError(errorBox, null);
+          App.busy(go, App.api('meetings.export', { meetingId: m.id, templateId: selected })).then(function (file) {
+            App.downloadBase64(file);
+            App.closeDialog();
+            App.toast('MoM dibuat dengan template "' + file.templateName + '".' + (file.appended && file.appended.length ? ' Bagian yang tidak ada di template ditambahkan di akhir dokumen.' : ''));
+          }).catch(function (err) { App.formError(errorBox, err); });
+        });
+        var actions = [el('button', { class: 'btn', type: 'button', onclick: App.closeDialog }, 'Batal')];
+        if (m.hasMom) {
+          var last = el('button', { class: 'btn', type: 'button' }, 'Unduh dokumen terakhir');
+          last.addEventListener('click', function () {
+            App.busy(last, App.api('meetings.download', { meetingId: m.id, kind: 'mom' })).then(function (f) { App.downloadBase64(f); App.closeDialog(); })
+              .catch(function (err) { App.formError(errorBox, err); });
+          });
+          actions.push(last);
+        }
+        actions.push(go);
+        App.dialog({
+          title: 'Pilih template MoM',
+          description: 'Dokumen dibuat dari hasil meeting yang tersimpan, termasuk suntingan Anda. Pilihan ini hanya untuk unduhan ini dan tidak mengubah template default.',
+          body: el('div', {}, [errorBox, list]), wide: true, actions: actions
+        });
+      }).catch(function (err) { App.toast(err.message, 'error'); });
+    }
+
     function transcriptBlock(text) {
       if (!text) return null;
       return el('details', { class: 'transcript section' }, [
@@ -241,10 +294,8 @@
 
           var headActions = el('div', { class: 'actions' });
           if (m.hasMom && m.status === 'completed') {
-            var dl = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('download') + '<span>Unduh DOCX</span>' });
-            dl.addEventListener('click', function () {
-              App.busy(dl, App.api('meetings.download', { meetingId: m.id, kind: 'mom' })).then(App.downloadBase64).catch(function (err) { App.toast(err.message, 'error'); });
-            });
+            var dl = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('download') + '<span>Unduh MoM</span>' });
+            dl.addEventListener('click', function () { exportDialog(m, dl); });
             headActions.appendChild(dl);
           }
           if (m.status === 'failed') {
