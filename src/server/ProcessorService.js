@@ -311,7 +311,10 @@ var Processor_ = (function () {
         transcriptFile.setContent(text);
       }
       idx++;
-      var finished = res.ended || (est > 0 && end >= est) || (!res.text && start > 0 && est === 0) || idx >= Config_.PROCESSING.MAX_SEGMENTS;
+      // Bila durasi audio diketahui (dari jumlah token), durasi itu yang menentukan akhir.
+      // Penanda [AKHIR_AUDIO] dari model hanya dipercaya bila durasi tidak diketahui: pada uji
+      // nyata model pernah menulisnya di menit 20 dari rekaman 32 menit.
+      var finished = (est > 0 ? end >= est : (res.ended || (!res.text && start > 0))) || idx >= Config_.PROCESSING.MAX_SEGMENTS;
       var pct = est > 0 ? Math.min(85, 12 + Math.round((Math.min(end, est) / est) * 73)) : Math.min(85, 12 + idx * 8);
       var label = 'Membuat transkrip menit ' + Math.floor(start / 60) + ' sampai ' + Math.floor((est > 0 ? Math.min(end, est) : end) / 60) +
         (est > 0 ? ' dari sekitar ' + Math.max(1, Math.round(est / 60)) + ' menit' : '');

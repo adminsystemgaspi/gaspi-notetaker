@@ -537,3 +537,15 @@ test('template asli MOM GTI (opsional, GASPI_GTI_TEMPLATE): 25 baris, 7 keputusa
   fs.mkdirSync(path.join(__dirname, '..', 'tmp'), { recursive: true });
   fs.writeFileSync(path.join(__dirname, '..', 'tmp', 'hasil-template-gti-asli.docx'), out);
 });
+
+test('penanda akhir audio palsu dari model diabaikan bila durasi rekaman diketahui', () => {
+  const m = boot();
+  const u = user(m, 'hana');
+  m.state.gemini.audioSeconds = 1900;
+  m.state.gemini.segmentText = (start) => (start === 600 ? '[10:05] Pembicara 1: isi pembicaraan detik 600 sampai 1200.\n[AKHIR_AUDIO]' : null);
+  const { meeting } = upload(m, u.token, 'Rapat Panjang');
+  drain(m);
+  const t = m.call('meetings.result', { id: meeting.id }, u.token).data.transcript;
+  assert.match(t, /detik 1200 sampai 1800[\s\S]*detik 1800 sampai 1900/, 'segmen setelah penanda palsu tetap ditranskrip');
+  assert.equal(m.state.gemini.segmentCalls, 4);
+});
