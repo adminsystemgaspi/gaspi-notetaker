@@ -1,0 +1,2165 @@
+<!DOCTYPE html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://api.fontshare.com; font-src https://cdn.fontshare.com https://api.fontshare.com; img-src 'self' data: blob:; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+    <meta name="referrer" content="no-referrer">
+    <title>Gaspi AI Meeting Note Taker</title>
+    <script src="config.js"></script>
+    <!-- General Sans dari Fontshare (Indian Type Foundry), lisensi ITF Free Font License. -->
+    <link rel="preconnect" href="https://api.fontshare.com" crossorigin>
+    <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=general-sans@400,500,600&display=swap">
+    <style>
+  /*
+   * Token desain.
+   * Satu warna aksen (biru Gaspi). Warna status hanya dipakai untuk status, tidak untuk dekorasi.
+   * Skala spasi kelipatan 4px.
+   */
+  :root {
+    --paper: #ffffff;
+    --surface: #f5f6f4;
+    --ink: #1b1f1d;
+    --muted: #5c6460;
+    --line: #e2e5e2;
+    --line-strong: #cdd2ce;
+    --accent: #0a63c9;
+    --accent-strong: #084f9f;
+    --accent-soft: #eaf2fc;
+
+    --ok: #1e7b4a;
+    --warn: #9a5a06;
+    --danger: #b42318;
+    --danger-soft: #fdf0ee;
+
+    --font: 'General Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+
+    --text-xs: 0.875rem;   /* 14px: ukuran terkecil di aplikasi */
+    --text-sm: 0.9375rem;  /* 15px */
+    --text-md: 1rem;       /* 16px: body */
+    --text-lg: 1.125rem;   /* 18px */
+    --text-xl: 1.375rem;   /* 22px */
+    --text-2xl: 1.75rem;   /* 28px */
+    --text-3xl: 2.25rem;   /* 36px: angka statistik */
+
+    --lh-heading: 1.2;
+    --lh-body: 1.6;
+
+    --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px;
+    --s6: 24px; --s8: 32px; --s10: 40px; --s12: 48px; --s16: 64px;
+
+    --radius-sm: 6px;
+    --radius: 8px;
+    --sidebar: 248px;
+    --content-max: 1120px;
+    --focus: 0 0 0 3px rgba(10, 99, 201, 0.28);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    font-family: var(--font);
+    font-size: var(--text-md);
+    line-height: var(--lh-body);
+    color: var(--ink);
+    background: var(--paper);
+    -webkit-font-smoothing: antialiased;
+  }
+  /* Semua elemen form memakai General Sans juga. */
+  button, input, select, textarea { font: inherit; color: inherit; }
+
+  h1, h2, h3, h4 { margin: 0; line-height: var(--lh-heading); font-weight: 600; letter-spacing: -0.01em; }
+  h1 { font-size: var(--text-2xl); }
+  h2 { font-size: var(--text-xl); }
+  h3 { font-size: var(--text-lg); }
+  p { margin: 0; line-height: var(--lh-body); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  :focus-visible { outline: none; box-shadow: var(--focus); border-radius: var(--radius-sm); }
+  [hidden] { display: none !important; }
+
+  .muted { color: var(--muted); }
+  .num { font-variant-numeric: tabular-nums; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* ---------- Kerangka aplikasi ---------- */
+  .shell { display: grid; grid-template-columns: var(--sidebar) 1fr; min-height: 100vh; }
+
+  .sidebar {
+    position: sticky; top: 0; height: 100vh;
+    display: flex; flex-direction: column;
+    padding: var(--s6) var(--s4);
+    background: var(--surface);
+    border-right: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s2) var(--s8); }
+  .brand__mark { display: flex; align-items: center; gap: 3px; height: 22px; }
+  .brand__mark span { display: block; width: 3px; border-radius: 2px; background: var(--accent); }
+  .brand__mark span:nth-child(1) { height: 8px; }
+  .brand__mark span:nth-child(2) { height: 16px; }
+  .brand__mark span:nth-child(3) { height: 22px; }
+  .brand__mark span:nth-child(4) { height: 12px; }
+  .brand__mark span:nth-child(5) { height: 6px; }
+  .brand__name { font-weight: 600; font-size: var(--text-md); line-height: var(--lh-heading); }
+  .brand__name small { display: block; font-weight: 400; font-size: var(--text-xs); color: var(--muted); line-height: var(--lh-heading); }
+
+  .nav { display: flex; flex-direction: column; gap: 2px; }
+  .nav__group { height: 1px; margin: var(--s4) var(--s3); background: var(--line); }
+  .nav a {
+    display: flex; align-items: center; gap: var(--s3);
+    padding: var(--s2) var(--s3); border-radius: var(--radius-sm);
+    color: var(--ink); font-size: var(--text-sm); font-weight: 500; line-height: var(--lh-heading);
+    min-height: 40px;
+  }
+  .nav a:hover { background: #eceeeb; text-decoration: none; }
+  .nav a[aria-current="page"] { background: var(--paper); color: var(--accent-strong); box-shadow: inset 0 0 0 1px var(--line); }
+  .nav svg { flex: none; width: 18px; height: 18px; }
+
+  .sidebar__footer { margin-top: auto; padding: var(--s4) var(--s3) 0; border-top: 1px solid var(--line); }
+  .sidebar__user { font-size: var(--text-sm); font-weight: 500; line-height: var(--lh-heading); }
+  .sidebar__role { font-size: var(--text-xs); color: var(--muted); }
+  .sidebar__footer .btn { margin-top: var(--s3); margin-left: calc(var(--s3) * -1); }
+
+  .main { min-width: 0; }
+  .content { max-width: var(--content-max); padding: var(--s10) var(--s10) var(--s16); }
+
+  .topbar { display: none; }
+
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--s4); margin-bottom: var(--s8); flex-wrap: wrap; }
+  .page-head p { margin-top: var(--s2); color: var(--muted); max-width: 60ch; }
+  .section { margin-top: var(--s12); }
+  .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s4); margin-bottom: var(--s4); }
+
+  /* ---------- Responsif ---------- */
+  @media (max-width: 900px) {
+    .shell { grid-template-columns: 1fr; }
+    .sidebar {
+      position: fixed; inset: 0 auto 0 0; width: min(300px, 86vw); z-index: 40;
+      transform: translateX(-100%); transition: transform 180ms ease;
+    }
+    .shell.nav-open .sidebar { transform: none; box-shadow: 0 0 0 100vmax rgba(27, 31, 29, 0.32); }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      position: sticky; top: 0; z-index: 30;
+      padding: var(--s3) var(--s4); background: var(--paper); border-bottom: 1px solid var(--line);
+    }
+    .content { padding: var(--s6) var(--s4) var(--s12); }
+    h1 { font-size: var(--text-xl); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+</style>
+
+    <style>
+  /* ---------- Preloader: satu-satunya animasi dekoratif, muncul sekali saat aplikasi dibuka ---------- */
+  .preloader {
+    position: fixed; inset: 0; z-index: 100;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s4);
+    background: var(--paper);
+    transition: opacity 200ms ease;
+  }
+  .preloader.is-done { opacity: 0; pointer-events: none; }
+  .preloader__mark { display: flex; align-items: center; gap: 5px; height: 40px; }
+  .preloader__mark span {
+    display: block; width: 5px; height: 40px; border-radius: 3px; background: var(--accent);
+    transform-origin: center; animation: wave 1.1s ease-in-out infinite;
+  }
+  .preloader__mark span:nth-child(2) { animation-delay: 0.1s; }
+  .preloader__mark span:nth-child(3) { animation-delay: 0.2s; }
+  .preloader__mark span:nth-child(4) { animation-delay: 0.3s; }
+  .preloader__mark span:nth-child(5) { animation-delay: 0.4s; }
+  @keyframes wave { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
+  .preloader__name { font-weight: 600; font-size: var(--text-lg); line-height: var(--lh-heading); }
+  .preloader__text { color: var(--muted); font-size: var(--text-sm); }
+
+  /* Bar tipis di atas halaman selama data dimuat. */
+  .route-progress { position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 90; overflow: hidden; }
+  .route-progress::after {
+    content: ''; position: absolute; inset: 0; width: 40%; background: var(--accent);
+    animation: slide 1s ease-in-out infinite;
+  }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+
+  /* ---------- Tombol ---------- */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
+    min-height: 40px; padding: 0 var(--s4);
+    border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+    background: var(--paper); color: var(--ink);
+    font-size: var(--text-sm); font-weight: 500; line-height: var(--lh-heading);
+    cursor: pointer; white-space: nowrap;
+  }
+  .btn:hover { background: var(--surface); text-decoration: none; }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn svg { width: 16px; height: 16px; }
+  .btn--primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn--primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
+  .btn--danger { color: var(--danger); }
+  .btn--danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; }
+  .btn--danger-solid:hover { background: #962018; }
+  .btn--ghost { border-color: transparent; background: transparent; }
+  .btn--ghost:hover { background: var(--surface); }
+  .btn--sm { min-height: 34px; padding: 0 var(--s3); }
+  .btn--icon { width: 40px; padding: 0; }
+  .btn.is-busy { position: relative; color: transparent !important; }
+  .btn.is-busy::after {
+    content: ''; position: absolute; width: 16px; height: 16px; border-radius: 50%;
+    border: 2px solid currentColor; border-color: var(--line-strong); border-top-color: var(--accent);
+    animation: spin 0.7s linear infinite;
+  }
+  .btn--primary.is-busy::after { border-color: rgba(255,255,255,0.4); border-top-color: #fff; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .actions { display: flex; gap: var(--s2); flex-wrap: wrap; }
+
+  /* ---------- Form ---------- */
+  .field { display: flex; flex-direction: column; gap: var(--s2); margin-bottom: var(--s5); }
+  .field label { font-size: var(--text-sm); font-weight: 500; line-height: var(--lh-heading); }
+  .field .hint { font-size: var(--text-xs); color: var(--muted); }
+  .input, .select, .textarea {
+    width: 100%; min-height: 44px; padding: var(--s2) var(--s3);
+    border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--paper);
+    font-size: var(--text-md); line-height: var(--lh-body);
+  }
+  .textarea { min-height: 88px; resize: vertical; }
+  .input:focus, .select:focus, .textarea:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus); }
+  .input-group { position: relative; }
+  .input-group .input { padding-right: 48px; }
+  .input-group .btn { position: absolute; right: 2px; top: 2px; min-height: 40px; }
+  .form-error {
+    display: flex; gap: var(--s2); align-items: flex-start;
+    padding: var(--s3) var(--s4); margin-bottom: var(--s5);
+    border-radius: var(--radius-sm); background: var(--danger-soft); color: var(--danger);
+    font-size: var(--text-sm);
+  }
+  .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); }
+  @media (max-width: 600px) { .form-row { grid-template-columns: 1fr; } }
+
+  .filters { display: flex; gap: var(--s3); flex-wrap: wrap; align-items: flex-end; margin-bottom: var(--s5); }
+  .filters .field { margin: 0; min-width: 160px; }
+  .filters .field--grow { flex: 1; min-width: 200px; }
+
+  /* ---------- Tabel: baris dengan garis, tanpa kotak di sekelilingnya ---------- */
+  .table-wrap { overflow-x: auto; }
+  .table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+  .table th {
+    text-align: left; font-weight: 500; color: var(--muted); line-height: var(--lh-heading);
+    padding: var(--s3) var(--s4) var(--s3) 0; border-bottom: 1px solid var(--line-strong); white-space: nowrap;
+  }
+  .table td { padding: var(--s4) var(--s4) var(--s4) 0; border-bottom: 1px solid var(--line); vertical-align: top; line-height: var(--lh-body); }
+  .table tr.is-link { cursor: pointer; }
+  .table tr.is-link:hover td { background: #fafbfa; }
+  .table .cell-title { font-weight: 500; color: var(--ink); }
+  .table .cell-sub { color: var(--muted); font-size: var(--text-xs); }
+  .table td:last-child, .table th:last-child { padding-right: 0; }
+  .table .right { text-align: right; }
+  .table td.num { white-space: nowrap; }
+
+  /* Di layar sempit, tabel berubah menjadi daftar bertumpuk. */
+  @media (max-width: 720px) {
+    .table--stack thead { display: none; }
+    .table--stack, .table--stack tbody, .table--stack tr, .table--stack td { display: block; width: 100%; }
+    .table--stack tr { padding: var(--s4) 0; border-bottom: 1px solid var(--line); }
+    .table--stack td { padding: 2px 0; border: 0; }
+    .table--stack td[data-label]::before { content: attr(data-label) ': '; color: var(--muted); }
+    .table--stack .right { text-align: left; }
+  }
+
+  /* ---------- Status: titik + teks, bukan badge ---------- */
+  .status { display: inline-flex; align-items: center; gap: var(--s2); white-space: nowrap; }
+  .status::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .status--ok::before { background: var(--ok); }
+  .status--progress::before { background: var(--accent); }
+  .status--warn::before { background: var(--warn); }
+  .status--danger::before { background: var(--danger); }
+  .status--off::before { background: var(--line-strong); }
+
+  /* ---------- Statistik dashboard: angka sejajar dengan pemisah garis ---------- */
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .stat { padding: var(--s5) var(--s5) var(--s5) 0; }
+  .stat + .stat { padding-left: var(--s5); border-left: 1px solid var(--line); }
+  .stat__value { font-size: var(--text-3xl); font-weight: 600; line-height: var(--lh-heading); font-variant-numeric: tabular-nums; }
+  .stat__label { margin-top: var(--s1); color: var(--muted); font-size: var(--text-sm); }
+  @media (max-width: 720px) {
+    .stats { grid-template-columns: 1fr 1fr; }
+    .stat:nth-child(3) { padding-left: 0; border-left: 0; }
+    .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+  }
+
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--s10); }
+  @media (max-width: 1000px) { .split { grid-template-columns: 1fr; gap: var(--s8); } }
+  .aside-block { padding-bottom: var(--s6); margin-bottom: var(--s6); border-bottom: 1px solid var(--line); }
+  .aside-block:last-child { border-bottom: 0; }
+  .aside-block h3 { font-size: var(--text-md); margin-bottom: var(--s3); }
+  .aside-block p { font-size: var(--text-sm); }
+
+  /* ---------- Daftar keterangan (detail meeting, profil) ---------- */
+  .dl { display: grid; grid-template-columns: 200px 1fr; margin: 0; border-top: 1px solid var(--line); }
+  .dl dt, .dl dd { margin: 0; padding: var(--s3) 0; border-bottom: 1px solid var(--line); font-size: var(--text-sm); }
+  .dl dt { color: var(--muted); }
+  @media (max-width: 600px) {
+    .dl { grid-template-columns: 1fr; }
+    .dl dt { border-bottom: 0; padding-bottom: 0; }
+  }
+
+  /* ---------- State kosong, error, skeleton ---------- */
+  .empty, .error-state { padding: var(--s12) 0; max-width: 48ch; }
+  .empty h3, .error-state h3 { margin-bottom: var(--s2); }
+  .empty p, .error-state p { color: var(--muted); margin-bottom: var(--s5); }
+  .error-state h3 { color: var(--danger); }
+
+  .skeleton { display: block; height: 14px; border-radius: 4px; background: #eef0ed; animation: pulse 1.4s ease-in-out infinite; }
+  .skeleton + .skeleton { margin-top: var(--s3); }
+  .skeleton--title { height: 28px; width: 40%; margin-bottom: var(--s6); }
+  @keyframes pulse { 50% { opacity: 0.5; } }
+
+  .notice {
+    padding: var(--s4); border-radius: var(--radius-sm);
+    background: var(--accent-soft); color: var(--accent-strong); font-size: var(--text-sm);
+  }
+  .notice--warn { background: #fdf5e7; color: var(--warn); }
+
+  .secret-box {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--s3);
+    padding: var(--s3) var(--s4); margin: var(--s4) 0; border: 1px dashed var(--line-strong); border-radius: var(--radius-sm);
+    font-size: var(--text-lg); font-weight: 600; letter-spacing: 0.04em; font-variant-numeric: tabular-nums;
+  }
+
+  .progress { height: 6px; border-radius: 3px; background: var(--surface); overflow: hidden; margin-top: var(--s3); }
+  .progress__bar { height: 100%; width: 0; background: var(--accent); transition: width 200ms ease; }
+
+  .pager { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); margin-top: var(--s5); font-size: var(--text-sm); color: var(--muted); }
+
+  /* ---------- Tahapan proses meeting ---------- */
+  .steps { display: flex; list-style: none; margin: 0 0 var(--s6); padding: 0; border-top: 1px solid var(--line); }
+  .steps__item {
+    flex: 1; padding: var(--s3) var(--s2) 0 0; font-size: var(--text-sm); line-height: var(--lh-heading); color: var(--muted);
+    border-top: 3px solid transparent; margin-top: -2px;
+  }
+  .steps__item--done { color: var(--ink); border-top-color: var(--ok); }
+  .steps__item--current { color: var(--accent-strong); font-weight: 600; border-top-color: var(--accent); }
+  .steps__item--failed { color: var(--danger); font-weight: 600; border-top-color: var(--danger); }
+  .progress-panel { max-width: 60ch; margin-bottom: var(--s8); }
+  .progress-panel .progress { margin: var(--s3) 0; }
+
+  /* ---------- Hasil meeting ---------- */
+  .result { max-width: 860px; margin-top: var(--s8); }
+  .result .section-head { flex-wrap: wrap; }
+  .table--edit td { padding: var(--s2) var(--s2) var(--s2) 0; vertical-align: middle; }
+  .table--edit .input { min-height: 40px; }
+  .table--edit td { vertical-align: top; }
+  .table--edit .textarea--cell { min-height: 72px; }
+  .choice-list { display: grid; gap: var(--s2); max-height: 52vh; overflow: auto; padding: 2px; }
+  .choice { display: flex; gap: var(--s3); align-items: flex-start; padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: pointer; }
+  .choice:hover { border-color: var(--line-strong); }
+  .choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+  .choice:has(input:focus-visible) { box-shadow: var(--focus); }
+  .choice input { margin-top: 4px; accent-color: var(--accent); width: 16px; height: 16px; flex: none; }
+  .choice--disabled { cursor: not-allowed; opacity: .6; }
+  .choice__body { display: grid; gap: 2px; min-width: 0; }
+  .choice__title { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; font-weight: 600; }
+  .choice__desc { color: var(--ink); font-size: var(--text-sm); }
+  .choice__meta { color: var(--muted); font-size: var(--text-xs); }
+  .tag { display: inline-block; padding: 0 var(--s2); border-radius: 999px; background: var(--accent-soft); color: var(--accent-strong); font-size: var(--text-xs); font-weight: 600; line-height: 1.6; }
+  .tag--muted { background: var(--surface); color: var(--muted); }
+  .mapping { margin-top: var(--s4); }
+  .mapping h3 { font-size: var(--text-md); margin: 0 0 var(--s2); }
+  .mapping ul { margin: 0; padding-left: var(--s5, 20px); display: grid; gap: var(--s1); font-size: var(--text-sm); }
+  .result .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); }
+  @media (max-width: 640px) { .result .grid-2 { grid-template-columns: 1fr; } }
+  .transcript summary { cursor: pointer; font-weight: 600; font-size: var(--text-lg); line-height: var(--lh-heading); padding: var(--s2) 0; }
+  .transcript__text {
+    margin: var(--s3) 0 0; padding: var(--s4); max-height: 480px; overflow: auto;
+    background: var(--surface); border-radius: var(--radius-sm);
+    font-family: var(--font); font-size: var(--text-sm); line-height: var(--lh-body); white-space: pre-wrap;
+  }
+  @media (max-width: 720px) {
+    .steps__item { font-size: var(--text-xs); }
+    .table--edit thead { display: none; }
+    .table--edit, .table--edit tbody, .table--edit tr, .table--edit td { display: block; width: 100%; }
+    .table--edit tr { padding: var(--s2) 0; border-bottom: 1px solid var(--line); }
+    .table--edit td { padding: var(--s1) 0; border: 0; }
+  }
+
+  /* ---------- Dialog ---------- */
+  .dialog-backdrop {
+    position: fixed; inset: 0; z-index: 60;
+    display: flex; align-items: flex-start; justify-content: center;
+    padding: 10vh var(--s4) var(--s4); background: rgba(27, 31, 29, 0.36); overflow-y: auto;
+  }
+  .dialog {
+    width: 100%; max-width: 480px; padding: var(--s6);
+    background: var(--paper); border-radius: var(--radius); box-shadow: 0 12px 40px rgba(27, 31, 29, 0.18);
+  }
+  .dialog--wide { max-width: 560px; }
+  .dialog h2 { margin-bottom: var(--s2); }
+  .dialog__desc { color: var(--muted); margin-bottom: var(--s6); }
+  .dialog__actions { display: flex; justify-content: flex-end; gap: var(--s2); margin-top: var(--s6); flex-wrap: wrap; }
+  @media (max-width: 600px) {
+    .dialog-backdrop { padding: var(--s4); align-items: flex-end; }
+    .dialog__actions .btn { flex: 1; }
+  }
+
+  /* ---------- Toast ---------- */
+  .toast-region { position: fixed; right: var(--s4); bottom: var(--s4); z-index: 80; display: flex; flex-direction: column; gap: var(--s2); }
+  .toast {
+    max-width: 360px; padding: var(--s3) var(--s4); border-radius: var(--radius-sm);
+    background: var(--ink); color: #fff; font-size: var(--text-sm); box-shadow: 0 6px 20px rgba(0,0,0,0.16);
+  }
+  .toast--error { background: var(--danger); }
+
+  /* ---------- Halaman login ---------- */
+  .auth { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .auth__side {
+    display: flex; flex-direction: column; justify-content: space-between;
+    padding: var(--s12); background: var(--surface); border-right: 1px solid var(--line);
+  }
+  .auth__side h1 { font-size: var(--text-3xl); max-width: 14ch; margin-top: var(--s16); }
+  .auth__side p { margin-top: var(--s4); color: var(--muted); max-width: 40ch; }
+  .auth__steps { list-style: none; margin: var(--s10) 0 0; padding: 0; max-width: 40ch; }
+  .auth__steps li { display: flex; gap: var(--s4); padding: var(--s3) 0; border-top: 1px solid var(--line); font-size: var(--text-sm); }
+  .auth__steps li span:first-child { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .auth__form { display: flex; align-items: center; justify-content: center; padding: var(--s8) var(--s4); }
+  .auth__card { width: 100%; max-width: 380px; }
+  .auth__card h2 { margin-bottom: var(--s2); }
+  .auth__card > p { color: var(--muted); margin-bottom: var(--s8); }
+  .auth__card .btn--primary { width: 100%; min-height: 46px; }
+  @media (max-width: 900px) {
+    .auth { grid-template-columns: 1fr; }
+    .auth__side { padding: var(--s6) var(--s4); border-right: 0; border-bottom: 1px solid var(--line); }
+    .auth__side h1 { margin-top: var(--s6); font-size: var(--text-xl); }
+    .auth__steps { display: none; }
+    .auth__form { align-items: flex-start; padding-top: var(--s8); }
+  }
+</style>
+
+  </head>
+  <body>
+    <div id="preloader" class="preloader" role="status" aria-live="polite">
+      <div class="preloader__mark" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+      <p class="preloader__name">Gaspi Meeting Notes</p>
+      <p class="preloader__text" id="preloader-text">Menyiapkan aplikasi</p>
+    </div>
+
+    <div id="app" hidden></div>
+    <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+    <script>
+  /**
+   * Inti frontend: pemanggilan API, penyimpanan sesi di memori, router, dan helper DOM.
+   *
+   * Token sesi HANYA disimpan di variabel memori (App.session). Tidak di localStorage,
+   * sessionStorage, atau cookie. Konsekuensinya, me-refresh halaman berarti masuk lagi.
+   */
+  var App = window.App = {
+    session: { token: null, user: null },
+    config: null,
+    pages: {},
+    routeSeq: 0,
+    // Filter dan halaman tabel. Dikosongkan setiap kali ada yang masuk, agar akun berikutnya
+    // di perangkat yang sama tidak mewarisi filter akun sebelumnya.
+    pageState: {},
+    limits: {}
+  };
+
+  var NETWORK_ERROR = { code: 'network_error', message: 'Tidak dapat terhubung ke server. Periksa koneksi internet lalu coba lagi.' };
+
+  /**
+   * Transport ke backend:
+   * - Di dalam Web App Apps Script: google.script.run.
+   * - Di luar Apps Script (GitHub Pages, server lokal): fetch POST ke URL API dari
+   *   window.GASPI_CONFIG.apiUrl. Content-Type text/plain agar tidak memicu preflight CORS,
+   *   karena Apps Script tidak menjawab permintaan OPTIONS.
+   */
+  function send(request) {
+    if (window.google && google.script && google.script.run) {
+      return new Promise(function (resolve, reject) {
+        google.script.run.withSuccessHandler(resolve).withFailureHandler(function () { reject(NETWORK_ERROR); }).api(request);
+      });
+    }
+    var url = window.GASPI_CONFIG && window.GASPI_CONFIG.apiUrl;
+    if (!url) return Promise.reject({ code: 'not_configured', message: 'Alamat server belum diatur di config.js.' });
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(request), redirect: 'follow', credentials: 'omit' })
+      .then(function (r) { if (!r.ok) throw NETWORK_ERROR; return r.json(); }, function () { throw NETWORK_ERROR; });
+  }
+
+  /** Panggil server: App.api('meetings.list', {...}) -> Promise data, atau reject {code, message}. */
+  App.api = function (action, payload) {
+    return send({ action: action, token: App.session.token, payload: payload || {} }).then(function (res) {
+      if (res && res.ok) return res.data;
+      var error = (res && res.error) || { code: 'internal_error', message: 'Terjadi kesalahan pada server.' };
+      if (error.code === 'unauthenticated' && action !== 'auth.login') App.onSessionLost(error.message);
+      throw error;
+    });
+  };
+
+  /** Kirim tanpa menunggu hasil (dipakai saat keluar). */
+  App.apiFireAndForget = function (request) {
+    send(request).catch(function () {});
+  };
+
+  App.isSuperadmin = function () {
+    return !!(App.session.user && App.session.user.role === 'superadmin');
+  };
+
+  /**
+   * Pembuat elemen DOM. Teks selalu lewat textContent sehingga data dari server
+   * tidak pernah dieksekusi sebagai HTML (mencegah XSS).
+   *   App.el('a', {href: '#', class: 'x', onclick: fn}, ['teks', childNode])
+   */
+  App.el = function (tag, attrs, children) {
+    var node = document.createElement(tag);
+    attrs = attrs || {};
+    Object.keys(attrs).forEach(function (key) {
+      var value = attrs[key];
+      if (value === null || value === undefined || value === false) return;
+      if (key.indexOf('on') === 0 && typeof value === 'function') node.addEventListener(key.slice(2), value);
+      else if (key === 'class') node.className = value;
+      else if (key === 'html') node.innerHTML = value; // hanya untuk ikon SVG statis milik aplikasi
+      else if (value === true) node.setAttribute(key, '');
+      else node.setAttribute(key, String(value));
+    });
+    [].concat(children === undefined ? [] : children).forEach(function (child) {
+      if (child === null || child === undefined || child === false) return;
+      node.appendChild(typeof child === 'string' || typeof child === 'number' ? document.createTextNode(String(child)) : child);
+    });
+    return node;
+  };
+
+  /**
+   * Fokus elemen hanya bila browser mengizinkan. Di dalam iframe Apps Script, fokus tanpa
+   * interaksi pengguna diblokir dan memunculkan error di console.
+   */
+  App.focus = function (node) {
+    if (!node || !node.focus) return;
+    var allowed = window.self === window.top || !navigator.userActivation || navigator.userActivation.isActive;
+    if (allowed) { try { node.focus(); } catch (e) { /* abaikan */ } }
+  };
+
+  App.clear = function (node) { while (node.firstChild) node.removeChild(node.firstChild); return node; };
+
+  // ---------- Format ----------
+  var TZ = 'Asia/Jakarta';
+  App.fmt = {
+    date: function (iso) {
+      if (!iso) return '';
+      var d = iso.length === 10 ? new Date(iso + 'T00:00:00+07:00') : new Date(iso);
+      if (isNaN(d)) return '';
+      return new Intl.DateTimeFormat('id-ID', { timeZone: TZ, day: 'numeric', month: 'short', year: 'numeric' }).format(d);
+    },
+    dateTime: function (iso) {
+      if (!iso) return '';
+      var d = new Date(iso);
+      if (isNaN(d)) return '';
+      return new Intl.DateTimeFormat('id-ID', { timeZone: TZ, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d) + ' WIB';
+    },
+    relative: function (iso) {
+      if (!iso) return '';
+      var diff = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+      if (diff < 1) return 'baru saja';
+      if (diff < 60) return diff + ' menit lalu';
+      if (diff < 1440) return Math.floor(diff / 60) + ' jam lalu';
+      return App.fmt.dateTime(iso);
+    },
+    bytes: function (n) {
+      n = Number(n) || 0;
+      if (n < 1024) return n + ' B';
+      if (n < 1048576) return (n / 1024).toFixed(0) + ' KB';
+      if (n < 1073741824) return (n / 1048576).toFixed(1).replace('.', ',') + ' MB';
+      return (n / 1073741824).toFixed(2).replace('.', ',') + ' GB';
+    },
+    todayIso: function () {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date());
+    }
+  };
+
+  /** Label status meeting dalam bahasa Indonesia + kelas warna titik. */
+  App.meetingStatus = {
+    queued: ['Menunggu', 'warn'],
+    processing: ['Sedang diproses', 'progress'],
+    completed: ['Selesai', 'ok'],
+    failed: ['Gagal', 'danger'],
+    // Status lama dari AI Worker tetap ditampilkan sebagai "Sedang diproses".
+    preprocessing: ['Sedang diproses', 'progress'],
+    transcribing: ['Sedang diproses', 'progress'],
+    diarizing: ['Sedang diproses', 'progress'],
+    summarizing: ['Sedang diproses', 'progress'],
+    generating_document: ['Sedang diproses', 'progress'],
+    awaiting_review: ['Sedang diproses', 'progress']
+  };
+
+  App.statusEl = function (status) {
+    var s = App.meetingStatus[status] || [status || 'Tidak diketahui', 'off'];
+    return App.el('span', { class: 'status status--' + s[1] }, s[0]);
+  };
+
+  // ---------- Router berbasis hash ----------
+  App.parseRoute = function () {
+    var hash = (location.hash || '').replace(/^#\/?/, '');
+    var parts = hash.split('/').filter(Boolean);
+    return { name: parts[0] || 'dashboard', param: parts[1] ? decodeURIComponent(parts[1]) : null };
+  };
+
+  /**
+   * Ganti hash tanpa menambah riwayat. Aplikasi berjalan di dalam iframe Apps Script,
+   * jadi hash yang diubah adalah milik iframe, bukan halaman induk.
+   */
+  App.replaceRoute = function (path) {
+    try { history.replaceState(null, '', '#/' + path); }
+    catch (e) { location.replace('#/' + path); }
+  };
+
+  App.go = function (path) {
+    if (location.hash === '#/' + path) App.render();
+    else location.hash = '#/' + path;
+  };
+
+  /** File base64 -> unduhan di browser. */
+  App.downloadBase64 = function (file) {
+    var bin = atob(file.base64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var url = URL.createObjectURL(new Blob([bytes], { type: file.mimeType || 'application/octet-stream' }));
+    var a = App.el('a', { href: url, download: file.fileName });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  };
+
+  /** Baca sebagian File sebagai base64 (tanpa prefix data URL). */
+  App.readSliceBase64 = function (blob) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(String(reader.result).split(',')[1] || ''); };
+      reader.onerror = function () { reject({ code: 'read_error', message: 'File tidak dapat dibaca dari perangkat.' }); };
+      reader.readAsDataURL(blob);
+    });
+  };
+</script>
+
+    <script>
+  /** Komponen UI kecil yang dipakai ulang di semua halaman. */
+  (function () {
+    var el = App.el;
+
+    // Ikon garis gaya Lucide (24x24, stroke 2). Hanya dipakai di navigasi dan tombol utama.
+    var PATHS = {
+      dashboard: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+      history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
+      upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+      template: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>',
+      users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M16 3.1a4 4 0 0 1 0 7.8"/>',
+      logs: '<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/>',
+      profile: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+      logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+      menu: '<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>',
+      close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+      download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+      eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+      eyeOff: '<path d="M10.7 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.2 3.1"/><path d="M6.6 6.6A17 17 0 0 0 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="m2 2 20 20"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+      back: '<path d="m15 18-6-6 6-6"/>'
+    };
+    App.icon = function (name) {
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + PATHS[name] + '</svg>';
+    };
+
+    App.toast = function (message, kind) {
+      var region = document.getElementById('toast-region');
+      var t = el('div', { class: 'toast' + (kind === 'error' ? ' toast--error' : ''), role: kind === 'error' ? 'alert' : 'status' }, message);
+      region.appendChild(t);
+      setTimeout(function () { t.remove(); }, kind === 'error' ? 6000 : 3500);
+    };
+
+    /** Tombol dengan status sibuk: App.busy(btn, promise). */
+    App.busy = function (button, promise) {
+      button.classList.add('is-busy');
+      button.disabled = true;
+      return promise.then(function (v) {
+        button.classList.remove('is-busy'); button.disabled = false; return v;
+      }, function (e) {
+        button.classList.remove('is-busy'); button.disabled = false; throw e;
+      });
+    };
+
+    // ---------- State konten ----------
+    App.skeleton = function (lines) {
+      var wrap = el('div', { 'aria-busy': 'true', 'aria-label': 'Memuat data' }, [el('span', { class: 'skeleton skeleton--title' })]);
+      for (var i = 0; i < (lines || 5); i++) wrap.appendChild(el('span', { class: 'skeleton', style: 'width:' + (60 + ((i * 17) % 40)) + '%' }));
+      return wrap;
+    };
+
+    App.emptyState = function (title, text, action) {
+      return el('div', { class: 'empty' }, [el('h3', {}, title), el('p', {}, text), action || null]);
+    };
+
+    App.errorState = function (error, retry) {
+      return el('div', { class: 'error-state', role: 'alert' }, [
+        el('h3', {}, 'Data belum bisa dimuat'),
+        el('p', {}, (error && error.message) || 'Terjadi kesalahan.'),
+        retry ? el('button', { class: 'btn', type: 'button', onclick: retry }, 'Coba lagi') : null
+      ]);
+    };
+
+    App.formError = function (container, error) {
+      App.clear(container);
+      if (!error) { container.hidden = true; return; }
+      container.hidden = false;
+      container.appendChild(document.createTextNode(error.message || String(error)));
+    };
+
+    // ---------- Dialog ----------
+    var openDialog = null;
+
+    App.closeDialog = function () {
+      if (!openDialog) return;
+      var d = openDialog;
+      openDialog = null;
+      d.backdrop.remove();
+      if (d.onClose) d.onClose();
+      document.removeEventListener('keydown', d.onKey);
+      if (d.returnFocus && d.returnFocus.focus) App.focus(d.returnFocus);
+    };
+
+    /**
+     * Dialog umum. options: {title, description, body (Node), actions: [Node], wide, onClose}
+     * Fokus dikunci di dalam dialog; Esc menutup.
+     */
+    App.dialog = function (options) {
+      App.closeDialog();
+      var titleId = 'dlg-' + Date.now();
+      var dialog = el('div', { class: 'dialog' + (options.wide ? ' dialog--wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId }, [
+        el('h2', { id: titleId }, options.title),
+        options.description ? el('p', { class: 'dialog__desc' }, options.description) : null,
+        options.body || null,
+        options.actions ? el('div', { class: 'dialog__actions' }, options.actions) : null
+      ]);
+      var backdrop = el('div', { class: 'dialog-backdrop' }, dialog);
+      backdrop.addEventListener('mousedown', function (e) { if (e.target === backdrop && !options.persistent) App.closeDialog(); });
+      var onKey = function (e) {
+        if (e.key === 'Escape' && !options.persistent) App.closeDialog();
+        if (e.key === 'Tab') {
+          var f = dialog.querySelectorAll('button:not([disabled]), input, select, textarea, a[href]');
+          if (!f.length) return;
+          if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+          else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+        }
+      };
+      document.addEventListener('keydown', onKey);
+      document.body.appendChild(backdrop);
+      openDialog = { backdrop: backdrop, onKey: onKey, returnFocus: document.activeElement, onClose: options.onClose || null };
+      var first = dialog.querySelector('input, select, textarea, .dialog__actions .btn--primary, .dialog__actions .btn--danger-solid, .dialog__actions button');
+      if (first) App.focus(first);
+      return dialog;
+    };
+
+    /**
+     * Konfirmasi tindakan penting. Mengembalikan Promise yang resolve bila dikonfirmasi.
+     * options: {title, description, confirmLabel, danger, action: () => Promise}
+     */
+    App.confirm = function (options) {
+      return new Promise(function (resolve) {
+        var errorBox = el('div', { class: 'form-error', hidden: true, role: 'alert' });
+        var cancel = el('button', { class: 'btn', type: 'button', onclick: App.closeDialog }, 'Batal');
+        var ok = el('button', { class: 'btn ' + (options.danger ? 'btn--danger-solid' : 'btn--primary'), type: 'button' }, options.confirmLabel);
+        ok.addEventListener('click', function () {
+          var work = options.action ? options.action() : Promise.resolve();
+          App.busy(ok, work).then(function (v) { App.closeDialog(); resolve(v); }, function (e) { App.formError(errorBox, e); });
+        });
+        App.dialog({ title: options.title, description: options.description, body: errorBox, actions: [cancel, ok] });
+      });
+    };
+
+    /** Input kata sandi dengan tombol tampilkan/sembunyikan. */
+    App.passwordInput = function (id, autocomplete) {
+      var input = el('input', { class: 'input', id: id, name: id, type: 'password', autocomplete: autocomplete || 'current-password', required: true, maxlength: 128 });
+      var toggle = el('button', { class: 'btn btn--ghost btn--icon', type: 'button', 'aria-label': 'Tampilkan kata sandi', html: App.icon('eye') });
+      toggle.addEventListener('click', function () {
+        var show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        toggle.innerHTML = App.icon(show ? 'eyeOff' : 'eye');
+        toggle.setAttribute('aria-label', show ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi');
+      });
+      return { wrap: el('div', { class: 'input-group' }, [input, toggle]), input: input };
+    };
+
+    App.field = function (label, control, hint, id) {
+      return el('div', { class: 'field' }, [
+        el('label', { for: id || (control.id || (control.querySelector && control.querySelector('input') ? control.querySelector('input').id : '')) }, label),
+        control,
+        hint ? el('span', { class: 'hint' }, hint) : null
+      ]);
+    };
+
+    /** Kotak berisi kata sandi sementara + tombol salin. Ditampilkan sekali. */
+    App.secretBox = function (value) {
+      var copy = el('button', { class: 'btn btn--sm', type: 'button' }, 'Salin');
+      copy.addEventListener('click', function () {
+        var done = function () { copy.textContent = 'Tersalin'; };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(value).then(done, function () { App.toast('Salin manual kata sandi di atas.', 'error'); });
+        } else {
+          App.toast('Salin manual kata sandi di atas.', 'error');
+        }
+      });
+      return el('div', { class: 'secret-box' }, [el('span', {}, value), copy]);
+    };
+
+    App.pager = function (data, onPage) {
+      var from = data.total ? data.offset + 1 : 0;
+      var to = Math.min(data.offset + data.items.length, data.total);
+      var prev = el('button', { class: 'btn btn--sm', type: 'button', disabled: data.offset === 0 }, 'Sebelumnya');
+      var next = el('button', { class: 'btn btn--sm', type: 'button', disabled: to >= data.total }, 'Berikutnya');
+      prev.addEventListener('click', function () { onPage(Math.max(0, data.offset - data.limit)); });
+      next.addEventListener('click', function () { onPage(data.offset + data.limit); });
+      return el('div', { class: 'pager' }, [el('span', { class: 'num' }, from + ' sampai ' + to + ' dari ' + data.total), el('div', { class: 'actions' }, [prev, next])]);
+    };
+  })();
+</script>
+
+    <script>
+  /** Kerangka halaman setelah login: sidebar, topbar mobile, area konten. */
+  (function () {
+    var el = App.el;
+
+    var NAV_USER = [
+      { route: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
+      { route: 'meetings', label: 'Riwayat meeting', icon: 'history' },
+      { route: 'profile', label: 'Profil', icon: 'profile' }
+    ];
+    var NAV_ADMIN = [
+      { route: 'templates', label: 'Template', icon: 'template' },
+      { route: 'users', label: 'Akun pengguna', icon: 'users' },
+      { route: 'logs', label: 'Log aktivitas', icon: 'logs' }
+    ];
+
+    function brand() {
+      return el('div', { class: 'brand' }, [
+        el('div', { class: 'brand__mark', 'aria-hidden': 'true' }, [el('span'), el('span'), el('span'), el('span'), el('span')]),
+        el('div', { class: 'brand__name' }, ['Gaspi', el('small', {}, 'Meeting Note Taker')])
+      ]);
+    }
+
+    function navLink(item, current) {
+      return el('a', {
+        href: '#/' + item.route,
+        'aria-current': item.route === current ? 'page' : null,
+        html: App.icon(item.icon) + '<span></span>'
+      });
+    }
+
+    App.layout = {
+      shell: null,
+      content: null,
+
+      mount: function () {
+        var root = App.clear(document.getElementById('app'));
+        var nav = el('nav', { class: 'nav', 'aria-label': 'Menu utama' });
+        var user = App.session.user;
+        var sidebar = el('aside', { class: 'sidebar', id: 'sidebar' }, [
+          brand(),
+          nav,
+          el('div', { class: 'sidebar__footer' }, [
+            el('div', { class: 'sidebar__user' }, user.fullName || user.username),
+            el('div', { class: 'sidebar__role' }, user.role === 'superadmin' ? 'Superadmin' : (user.jobTitle || 'User')),
+            el('button', { class: 'btn btn--ghost btn--sm', type: 'button', onclick: App.logout, html: App.icon('logout') + '<span>Keluar</span>' })
+          ])
+        ]);
+        var menuBtn = el('button', { class: 'btn btn--ghost btn--icon', type: 'button', 'aria-label': 'Buka menu', 'aria-controls': 'sidebar', 'aria-expanded': 'false', html: App.icon('menu') });
+        var topbar = el('header', { class: 'topbar' }, [brand(), menuBtn]);
+        var content = el('main', { class: 'content', id: 'content', tabindex: '-1' });
+        var shell = el('div', { class: 'shell' }, [sidebar, el('div', { class: 'main' }, [topbar, content])]);
+
+        menuBtn.addEventListener('click', function () {
+          var open = shell.classList.toggle('nav-open');
+          menuBtn.setAttribute('aria-expanded', String(open));
+        });
+        shell.addEventListener('click', function (e) {
+          // Tutup menu mobile saat link dipilih atau area gelap diklik.
+          if (!shell.classList.contains('nav-open')) return;
+          if (e.target.closest('.nav a') || (!e.target.closest('.sidebar') && !e.target.closest('.topbar'))) {
+            shell.classList.remove('nav-open');
+            menuBtn.setAttribute('aria-expanded', 'false');
+          }
+        });
+
+        root.appendChild(shell);
+        this.shell = shell;
+        this.nav = nav;
+        this.content = content;
+      },
+
+      setActive: function (route) {
+        var nav = App.clear(this.nav);
+        var group = route === 'meeting' ? 'meetings' : route;
+        NAV_USER.forEach(function (item) { nav.appendChild(navLink(item, group)); });
+        if (App.isSuperadmin()) {
+          nav.appendChild(el('div', { class: 'nav__group', role: 'separator' }));
+          NAV_ADMIN.forEach(function (item) { nav.appendChild(navLink(item, group)); });
+        }
+        // Isi label lewat textContent.
+        var items = NAV_USER.concat(App.isSuperadmin() ? NAV_ADMIN : []);
+        nav.querySelectorAll('a span').forEach(function (span, i) { span.textContent = items[i].label; });
+      },
+
+      setProgress: function (on) {
+        var bar = document.getElementById('route-progress');
+        if (on && !bar) document.body.appendChild(el('div', { class: 'route-progress', id: 'route-progress', 'aria-hidden': 'true' }));
+        if (!on && bar) bar.remove();
+      }
+    };
+  })();
+</script>
+
+    <script>
+  /** Halaman masuk, ganti kata sandi wajib, dan halaman belum siap. */
+  (function () {
+    var el = App.el;
+
+    function side() {
+      return el('section', { class: 'auth__side' }, [
+        el('div', { class: 'brand' }, [
+          el('div', { class: 'brand__mark', 'aria-hidden': 'true' }, [el('span'), el('span'), el('span'), el('span'), el('span')]),
+          el('div', { class: 'brand__name' }, ['Gaspi', el('small', {}, 'Meeting Note Taker')])
+        ]),
+        el('div', {}, [
+          el('h1', {}, 'Notulen rapat dari rekaman, tanpa mencatat ulang.'),
+          el('p', {}, 'Unggah rekaman meeting, lalu sistem menyiapkan transkrip dan draf MoM untuk Anda periksa.'),
+          el('ol', { class: 'auth__steps' }, [
+            el('li', {}, [el('span', {}, '1'), el('span', {}, 'Unggah rekaman meeting')]),
+            el('li', {}, [el('span', {}, '2'), el('span', {}, 'AI membuat transkrip dan ringkasan')]),
+            el('li', {}, [el('span', {}, '3'), el('span', {}, 'Periksa, lalu unduh dokumen MoM')])
+          ])
+        ]),
+        el('p', { class: 'muted' }, 'Aplikasi internal. Akun dibuat oleh Superadmin.')
+      ]);
+    }
+
+    App.pages.login = function (notice) {
+      document.getElementById('app').hidden = false;
+      var root = App.clear(document.getElementById('app'));
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var username = el('input', { class: 'input', id: 'username', name: 'username', autocomplete: 'username', required: true, maxlength: 64, autocapitalize: 'none', spellcheck: 'false' });
+      var pw = App.passwordInput('password', 'current-password');
+      var submit = el('button', { class: 'btn btn--primary', type: 'submit' }, 'Masuk');
+      var form = el('form', { novalidate: true }, [
+        notice ? el('div', { class: 'notice', role: 'status', style: 'margin-bottom:20px' }, notice) : null,
+        errorBox,
+        App.field('Username', username),
+        App.field('Kata sandi', pw.wrap, null, 'password'),
+        submit
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        App.formError(errorBox, null);
+        if (!username.value.trim() || !pw.input.value) {
+          App.formError(errorBox, { message: 'Isi username dan kata sandi.' });
+          return;
+        }
+        App.busy(submit, App.api('auth.login', { username: username.value, password: pw.input.value }))
+          .then(function (data) {
+            pw.input.value = '';
+            App.startSession(data.token, data.user);
+          })
+          .catch(function (err) {
+            App.formError(errorBox, err);
+            pw.input.value = '';
+            App.focus(pw.input);
+          });
+      });
+      root.appendChild(el('div', { class: 'auth' }, [
+        side(),
+        el('section', { class: 'auth__form' }, el('div', { class: 'auth__card' }, [
+          el('h2', {}, 'Masuk'),
+          el('p', {}, 'Gunakan username dan kata sandi dari Superadmin.'),
+          form
+        ]))
+      ]));
+      App.focus(username);
+    };
+
+    /** Form ganti kata sandi. Dipakai di halaman wajib ganti dan di Profil. */
+    App.changePasswordForm = function (onDone) {
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var current = App.passwordInput('current-password', 'current-password');
+      var next = App.passwordInput('new-password', 'new-password');
+      var confirm = App.passwordInput('confirm-password', 'new-password');
+      var submit = el('button', { class: 'btn btn--primary', type: 'submit' }, 'Simpan kata sandi');
+      var form = el('form', { novalidate: true }, [
+        errorBox,
+        App.field('Kata sandi saat ini', current.wrap, null, 'current-password'),
+        App.field('Kata sandi baru', next.wrap, 'Minimal 10 karakter, berisi huruf dan angka, tanpa username.', 'new-password'),
+        App.field('Ulangi kata sandi baru', confirm.wrap, null, 'confirm-password'),
+        submit
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        App.formError(errorBox, null);
+        if (next.input.value !== confirm.input.value) {
+          App.formError(errorBox, { message: 'Ulangan kata sandi baru belum sama.' });
+          return;
+        }
+        App.busy(submit, App.api('auth.changePassword', { currentPassword: current.input.value, newPassword: next.input.value }))
+          .then(function (data) {
+            App.session.token = data.token;
+            App.session.user = data.user;
+            form.reset();
+            App.toast('Kata sandi berhasil diganti.');
+            if (onDone) onDone();
+          })
+          .catch(function (err) { App.formError(errorBox, err); });
+      });
+      return form;
+    };
+
+    App.pages.forceChangePassword = function () {
+      document.getElementById('app').hidden = false;
+      var root = App.clear(document.getElementById('app'));
+      root.appendChild(el('div', { class: 'auth' }, [
+        side(),
+        el('section', { class: 'auth__form' }, el('div', { class: 'auth__card' }, [
+          el('h2', {}, 'Ganti kata sandi sementara'),
+          el('p', {}, 'Sebelum mulai, buat kata sandi baru yang hanya Anda ketahui.'),
+          App.changePasswordForm(function () { App.enterApp(); }),
+          el('button', { class: 'btn btn--ghost', type: 'button', style: 'margin-top:12px', onclick: App.logout }, 'Keluar')
+        ]))
+      ]));
+    };
+
+    App.pages.notReady = function () {
+      document.getElementById('app').hidden = false;
+      var root = App.clear(document.getElementById('app'));
+      root.appendChild(el('div', { class: 'auth' }, [
+        side(),
+        el('section', { class: 'auth__form' }, el('div', { class: 'auth__card' }, [
+          el('h2', {}, 'Aplikasi belum disiapkan'),
+          el('p', {}, 'Pemilik project perlu menjalankan fungsi setup dan createFirstSuperadmin di editor Apps Script. Langkahnya ada di README.')
+        ]))
+      ]));
+    };
+  })();
+</script>
+
+    <script>
+  /** Dashboard dan dialog unggah rekaman. */
+  (function () {
+    var el = App.el;
+
+    function greeting() {
+      var hour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', hour: 'numeric', hour12: false }).format(new Date()));
+      var part = hour < 11 ? 'pagi' : hour < 15 ? 'siang' : hour < 18 ? 'sore' : 'malam';
+      var name = (App.session.user.fullName || App.session.user.username).split(' ')[0];
+      return 'Selamat ' + part + ', ' + name;
+    }
+
+    /** Status pemrosesan otomatis. Bahasa sederhana untuk User, petunjuk tindakan untuk Superadmin. */
+    function processingBlock(p) {
+      var admin = App.isSuperadmin();
+      var map = {
+        active: ['Aktif', 'ok', 'Rekaman diproses otomatis. Antrean terakhir diperiksa ' + App.fmt.relative(p.lastRunAt) + '.'],
+        stalled: ['Tertunda', 'warn', admin
+          ? 'Antrean belum diperiksa sejak ' + (p.lastRunAt ? App.fmt.dateTime(p.lastRunAt) : 'pemasangan') + '. Periksa trigger processQueue di editor Apps Script.'
+          : 'Pemrosesan sedang tertunda. Rekaman Anda tetap aman di antrean.'],
+        not_scheduled: ['Belum dijadwalkan', 'warn', admin
+          ? 'Jalankan fungsi installAutoProcessing sekali dari editor Apps Script.'
+          : 'Pemrosesan otomatis sedang disiapkan oleh Superadmin. Rekaman Anda tetap aman di antrean.'],
+        not_configured: ['Belum aktif', 'off', admin
+          ? 'Isi Script Property GEMINI_API_KEY, lalu jalankan installAutoProcessing dari editor Apps Script.'
+          : 'Pemrosesan otomatis belum diaktifkan oleh Superadmin. Rekaman Anda tetap aman di antrean.']
+      };
+      var s = map[p.state] || map.not_configured;
+      var queue = p.waiting || p.processing
+        ? el('p', { class: 'muted', style: 'margin-top:8px' }, p.waiting + ' menunggu, ' + p.processing + ' sedang diproses.')
+        : null;
+      return el('div', { class: 'aside-block' }, [
+        el('h3', {}, 'Pemrosesan otomatis'),
+        el('p', { style: 'margin-bottom:8px' }, el('span', { class: 'status status--' + s[1] }, s[0])),
+        el('p', { class: 'muted' }, s[2]),
+        queue
+      ]);
+    }
+
+    App.meetingTable = function (items, opts) {
+      opts = opts || {};
+      var head = ['Meeting', 'Tanggal', 'Diunggah', opts.showOwner ? 'Pengunggah' : null, 'Status'].filter(Boolean);
+      var tbody = el('tbody');
+      items.forEach(function (m) {
+        var row = el('tr', { class: 'is-link', tabindex: '0' }, [
+          el('td', {}, [el('div', { class: 'cell-title' }, m.title), el('div', { class: 'cell-sub' }, m.id)]),
+          el('td', { 'data-label': 'Tanggal', class: 'num' }, App.fmt.date(m.meetingDate)),
+          el('td', { 'data-label': 'Diunggah', class: 'num' }, App.fmt.dateTime(m.uploadedAt)),
+          opts.showOwner ? el('td', { 'data-label': 'Pengunggah' }, m.ownerName) : null,
+          el('td', {}, App.statusEl(m.status))
+        ]);
+        var open = function () { App.go('meeting/' + encodeURIComponent(m.id)); };
+        row.addEventListener('click', open);
+        row.addEventListener('keydown', function (e) { if (e.key === 'Enter') open(); });
+        tbody.appendChild(row);
+      });
+      return el('div', { class: 'table-wrap' }, el('table', { class: 'table table--stack' }, [
+        el('thead', {}, el('tr', {}, head.map(function (h) { return el('th', { scope: 'col' }, h); }))),
+        tbody
+      ]));
+    };
+
+    App.pages.dashboard = function (container, ctx) {
+      return App.api('dashboard.get').then(function (d) {
+        if (ctx.stale()) return;
+        App.limits.maxUploadMb = d.maxUploadMb;
+        App.clear(container);
+        var uploadBtn = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('upload') + '<span>Unggah rekaman</span>' });
+        uploadBtn.addEventListener('click', function () { App.openUpload(d.maxUploadMb); });
+
+        container.appendChild(el('div', { class: 'page-head' }, [
+          el('div', {}, [el('h1', {}, greeting()), el('p', {}, App.isSuperadmin() ? 'Ringkasan seluruh meeting di sistem.' : 'Ringkasan meeting yang Anda unggah.')]),
+          uploadBtn
+        ]));
+
+        var s = d.stats;
+        container.appendChild(el('div', { class: 'stats' }, [
+          ['Total meeting', s.total], ['Selesai', s.completed], ['Dalam proses', s.inProgress], ['Gagal', s.failed]
+        ].map(function (x) {
+          return el('div', { class: 'stat' }, [el('div', { class: 'stat__value' }, String(x[1])), el('div', { class: 'stat__label' }, x[0])]);
+        })));
+
+        var recent = el('section', {}, [
+          el('div', { class: 'section-head' }, [el('h2', {}, 'Meeting terbaru'), d.recent.length ? el('a', { href: '#/meetings' }, 'Lihat semua') : null])
+        ]);
+        if (d.recent.length) recent.appendChild(App.meetingTable(d.recent, { showOwner: App.isSuperadmin() }));
+        else {
+          var first = el('button', { class: 'btn btn--primary', type: 'button' }, 'Unggah rekaman pertama');
+          first.addEventListener('click', function () { App.openUpload(d.maxUploadMb); });
+          recent.appendChild(App.emptyState('Belum ada meeting', 'Rekaman yang Anda unggah akan muncul di sini beserta status prosesnya.', first));
+        }
+
+        var aside = el('aside', {}, [
+          processingBlock(d.processing),
+          el('div', { class: 'aside-block' }, [
+            el('h3', {}, 'Masa simpan rekaman'),
+            el('p', {}, [el('strong', {}, d.retentionDays + ' hari'), ' setelah diunggah.']),
+            el('p', { class: 'muted', style: 'margin-top:8px' }, 'Penghapusan otomatis belum aktif pada versi ini. Transkrip dan dokumen MoM tidak ikut dihapus.')
+          ]),
+          el('div', { class: 'aside-block' }, [
+            el('h3', {}, 'Batas unggah'),
+            el('p', { class: 'muted' }, 'Maksimal ' + d.maxUploadMb + ' MB per rekaman. Format MP3, M4A, WAV, OGG, WEBM, AAC, FLAC, atau MP4.')
+          ])
+        ]);
+        container.appendChild(el('div', { class: 'split section' }, [recent, aside]));
+      });
+    };
+
+    /** Dialog unggah: rekaman dikirim bertahap (chunk) agar file besar tetap bisa diunggah. */
+    App.openUpload = function (maxUploadMb) {
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var title = el('input', { class: 'input', id: 'up-title', maxlength: 200, required: true });
+      var date = el('input', { class: 'input', id: 'up-date', type: 'date', value: App.fmt.todayIso(), required: true });
+      var file = el('input', { class: 'input', id: 'up-file', type: 'file', accept: '.mp3,.m4a,.wav,.ogg,.oga,.webm,.aac,.flac,.mp4,audio/*', required: true });
+      var progressWrap = el('div', { hidden: true }, [el('p', { class: 'muted', id: 'up-progress-text' }, ''), el('div', { class: 'progress' }, el('div', { class: 'progress__bar' }))]);
+      var cancel = el('button', { class: 'btn', type: 'button' }, 'Batal');
+      var submit = el('button', { class: 'btn btn--primary', type: 'submit', form: 'upload-form' }, 'Unggah');
+      var state = { uploadId: null, cancelled: false, running: false };
+
+      var form = el('form', { id: 'upload-form', novalidate: true }, [
+        errorBox,
+        App.field('Judul meeting', title),
+        App.field('Tanggal meeting', date),
+        App.field('File rekaman', file, 'Maksimal ' + (maxUploadMb || 500) + ' MB. Jangan tutup halaman sampai unggahan selesai.'),
+        progressWrap
+      ]);
+
+      // Dialog bisa tertutup karena tombol Batal, navigasi, atau sesi berakhir.
+      // Dalam semua kasus itu unggahan yang sedang berjalan dihentikan dan sesi unggah di Drive dibatalkan.
+      function stopUpload() {
+        window.removeEventListener('beforeunload', warnLeave);
+        if (!state.running) return;
+        state.cancelled = true;
+        state.running = false;
+        if (state.uploadId && App.session.token) App.api('meetings.cancelUpload', { uploadId: state.uploadId }).catch(function () {});
+      }
+      function warnLeave(e) { e.preventDefault(); e.returnValue = ''; }
+
+      cancel.addEventListener('click', App.closeDialog);
+
+      function setProgress(sent, total) {
+        var pct = total ? Math.floor((sent / total) * 100) : 0;
+        progressWrap.querySelector('.progress__bar').style.width = pct + '%';
+        progressWrap.querySelector('#up-progress-text').textContent = 'Mengunggah ' + pct + '% (' + App.fmt.bytes(sent) + ' dari ' + App.fmt.bytes(total) + ')';
+      }
+
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        App.formError(errorBox, null);
+        var f = file.files && file.files[0];
+        if (!title.value.trim()) return App.formError(errorBox, { message: 'Isi judul meeting.' });
+        if (!date.value) return App.formError(errorBox, { message: 'Pilih tanggal meeting.' });
+        if (!f) return App.formError(errorBox, { message: 'Pilih file rekaman.' });
+        if (maxUploadMb && f.size > maxUploadMb * 1048576) return App.formError(errorBox, { message: 'Ukuran file melebihi ' + maxUploadMb + ' MB.' });
+
+        state.running = true;
+        window.addEventListener('beforeunload', warnLeave);
+        submit.disabled = true; submit.classList.add('is-busy');
+        [title, date, file].forEach(function (x) { x.disabled = true; });
+        progressWrap.hidden = false;
+        setProgress(0, f.size);
+
+        App.api('meetings.startUpload', { title: title.value, meetingDate: date.value, fileName: f.name, mimeType: f.type, sizeBytes: f.size })
+          .then(function (start) {
+            state.uploadId = start.uploadId;
+            var offset = 0;
+            function next() {
+              if (state.cancelled) return Promise.reject({ code: 'cancelled' });
+              var end = Math.min(offset + start.chunkBytes, f.size);
+              return App.readSliceBase64(f.slice(offset, end))
+                .then(function (b64) { return App.api('meetings.uploadChunk', { uploadId: start.uploadId, offset: offset, data: b64 }); })
+                .then(function (res) {
+                  offset = res.received;
+                  setProgress(offset, f.size);
+                  return res.done ? res : next();
+                });
+            }
+            return next();
+          })
+          .then(function (res) {
+            state.running = false;
+            window.removeEventListener('beforeunload', warnLeave);
+            App.closeDialog();
+            App.toast('Rekaman berhasil diunggah dan masuk antrean.');
+            App.go('meeting/' + encodeURIComponent(res.meeting.id));
+          })
+          .catch(function (err) {
+            if (state.cancelled || (err && err.code === 'cancelled')) return;
+            state.running = false;
+            window.removeEventListener('beforeunload', warnLeave);
+            submit.disabled = false; submit.classList.remove('is-busy');
+            [title, date, file].forEach(function (x) { x.disabled = false; });
+            progressWrap.hidden = true;
+            App.formError(errorBox, err);
+          });
+      });
+
+      App.dialog({
+        title: 'Unggah rekaman meeting',
+        description: 'Rekaman disimpan private di Google Drive dan masuk antrean AI Worker.',
+        body: form,
+        actions: [cancel, submit],
+        wide: true,
+        persistent: true,
+        onClose: stopUpload
+      });
+    };
+  })();
+</script>
+
+    <script>
+  /** Riwayat meeting dan detail meeting. */
+  (function () {
+    var el = App.el;
+    App.pages.meetings = function (container, ctx) {
+      var listState = App.pageState.meetings = App.pageState.meetings || { q: '', statusGroup: '', offset: 0 };
+      var showOwner = App.isSuperadmin();
+      var results = el('div');
+      var search = el('input', { class: 'input', id: 'm-search', type: 'search', placeholder: 'Judul atau Meeting ID', value: listState.q, maxlength: 100 });
+      var group = el('select', { class: 'select', id: 'm-status' }, [
+        ['', 'Semua status'], ['active', 'Dalam proses'], ['completed', 'Selesai'], ['failed', 'Gagal']
+      ].map(function (o) { return el('option', { value: o[0], selected: o[0] === listState.statusGroup }, o[1]); }));
+      var uploadBtn = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('upload') + '<span>Unggah rekaman</span>' });
+      uploadBtn.addEventListener('click', function () { App.openUpload(App.limits.maxUploadMb); });
+
+      function load() {
+        App.clear(results).appendChild(App.skeleton(6));
+        App.layout.setProgress(true);
+        return App.api('meetings.list', { q: listState.q, statusGroup: listState.statusGroup, offset: listState.offset, limit: 20 })
+          .then(function (data) {
+            if (ctx.stale()) return;
+            App.limits.maxUploadMb = data.maxUploadMb;
+            App.clear(results);
+            if (!data.total) {
+              var filtered = listState.q || listState.statusGroup;
+              results.appendChild(filtered
+                ? App.emptyState('Tidak ada meeting yang cocok', 'Ubah kata kunci atau filter status.')
+                : App.emptyState('Belum ada meeting', 'Unggah rekaman untuk membuat MoM pertama.', null));
+              return;
+            }
+            results.appendChild(meetingHistoryTable(data.items, showOwner));
+            results.appendChild(App.pager(data, function (offset) { listState.offset = offset; load(); }));
+          })
+          .catch(function (err) { if (!ctx.stale()) App.clear(results).appendChild(App.errorState(err, load)); })
+          .then(function () { App.layout.setProgress(false); });
+      }
+
+      var timer;
+      search.addEventListener('input', function () {
+        clearTimeout(timer);
+        timer = setTimeout(function () { listState.q = search.value.trim(); listState.offset = 0; load(); }, 350);
+      });
+      group.addEventListener('change', function () { listState.statusGroup = group.value; listState.offset = 0; load(); });
+
+      App.clear(container);
+      container.appendChild(el('div', { class: 'page-head' }, [
+        el('div', {}, [el('h1', {}, 'Riwayat meeting'), el('p', {}, showOwner ? 'Semua meeting dari seluruh pengguna.' : 'Meeting yang Anda unggah.')]),
+        uploadBtn
+      ]));
+      container.appendChild(el('div', { class: 'filters' }, [
+        el('div', { class: 'field field--grow' }, [el('label', { for: 'm-search' }, 'Cari'), search]),
+        el('div', { class: 'field' }, [el('label', { for: 'm-status' }, 'Status'), group])
+      ]));
+      container.appendChild(results);
+      return load();
+    };
+
+    function fileCell(m, kind, available) {
+      if (!available) return el('span', { class: 'muted' }, 'Belum ada');
+      var btn = el('button', { class: 'btn btn--sm', type: 'button', html: App.icon('download') + '<span>' + (kind === 'mom' ? 'MoM' : 'Transkrip') + '</span>' });
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        App.busy(btn, App.api('meetings.download', { meetingId: m.id, kind: kind }))
+          .then(App.downloadBase64)
+          .catch(function (err) { App.toast(err.message, 'error'); });
+      });
+      return btn;
+    }
+
+    function meetingHistoryTable(items, showOwner) {
+      var head = ['Meeting', 'Tanggal', 'Diunggah', showOwner ? 'Pengunggah' : null, 'Status', 'Transkrip', 'MoM'].filter(Boolean);
+      var tbody = el('tbody');
+      items.forEach(function (m) {
+        var row = el('tr', { class: 'is-link', tabindex: '0' }, [
+          el('td', {}, [el('div', { class: 'cell-title' }, m.title), el('div', { class: 'cell-sub' }, m.id)]),
+          el('td', { 'data-label': 'Tanggal', class: 'num' }, App.fmt.date(m.meetingDate)),
+          el('td', { 'data-label': 'Diunggah', class: 'num' }, App.fmt.dateTime(m.uploadedAt)),
+          showOwner ? el('td', { 'data-label': 'Pengunggah' }, m.ownerName) : null,
+          el('td', {}, App.statusEl(m.status)),
+          el('td', {}, fileCell(m, 'transcript', m.hasTranscript)),
+          el('td', {}, fileCell(m, 'mom', m.hasMom))
+        ]);
+        var open = function () { App.go('meeting/' + encodeURIComponent(m.id)); };
+        row.addEventListener('click', open);
+        row.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target === row) open(); });
+        tbody.appendChild(row);
+      });
+      return el('div', { class: 'table-wrap' }, el('table', { class: 'table table--stack' }, [
+        el('thead', {}, el('tr', {}, head.map(function (h) { return el('th', { scope: 'col' }, h); }))),
+        tbody
+      ]));
+    }
+
+    // ---------- Detail meeting: Upload -> Menunggu -> Sedang diproses -> Selesai -> Unduh DOCX ----------
+
+    var STEP_INDEX = { queued: 1, processing: 2, completed: 3, failed: 2 };
+    var POLL_MS = 15000;
+
+    function steps(status) {
+      var current = STEP_INDEX[status] !== undefined ? STEP_INDEX[status] : 2;
+      var labels = ['Diunggah', 'Menunggu', 'Sedang diproses', 'Selesai'];
+      return el('ol', { class: 'steps', 'aria-label': 'Tahapan proses' }, labels.map(function (label, i) {
+        var state = i < current || (status === 'completed' && i === current) ? 'done' : i === current ? (status === 'failed' ? 'failed' : 'current') : 'todo';
+        return el('li', { class: 'steps__item steps__item--' + state, 'aria-current': state === 'current' ? 'step' : null }, label);
+      }));
+    }
+
+    function listToText(list) { return (list || []).join('\n'); }
+    function textToList(text) { return String(text || '').split('\n').map(function (s) { return s.trim(); }).filter(Boolean); }
+
+    /**
+     * Tabel isian yang bisa ditambah/hapus barisnya. columns: [{ key, label, long, max, placeholder, width }].
+     * Kolom "long" memakai textarea (uraian panjang). Tidak ada batas jumlah baris.
+     */
+    function rowTable(columns, items, addLabel) {
+      var tbody = el('tbody');
+      function addRow(item) {
+        item = item || {};
+        var remove = el('button', { class: 'btn btn--ghost btn--sm', type: 'button', 'aria-label': 'Hapus baris' }, 'Hapus');
+        var tds = columns.map(function (c) {
+          var attrs = { class: c.long ? 'textarea textarea--cell' : 'input', 'aria-label': c.label, maxlength: c.max || 1000, placeholder: c.placeholder || '', 'data-k': c.key };
+          var input = c.long ? el('textarea', Object.assign(attrs, { rows: 3 }), item[c.key] || '') : el('input', Object.assign(attrs, { value: item[c.key] || '' }));
+          return el('td', c.width ? { style: 'width:' + c.width } : {}, input);
+        });
+        var tr = el('tr', {}, tds.concat([el('td', { class: 'right' }, remove)]));
+        remove.addEventListener('click', function () { tr.remove(); });
+        tbody.appendChild(tr);
+      }
+      (items || []).forEach(addRow);
+      var add = el('button', { class: 'btn btn--sm', type: 'button' }, addLabel);
+      add.addEventListener('click', function () { addRow(); });
+      var wrap = el('div', {}, [
+        el('div', { class: 'table-wrap' }, el('table', { class: 'table table--edit' }, [
+          el('thead', {}, el('tr', {}, columns.map(function (c) { return el('th', { scope: 'col' }, c.label); }).concat([el('th', { scope: 'col' }, '')]))),
+          tbody
+        ])),
+        el('div', { style: 'margin-top:12px' }, add)
+      ]);
+      wrap.read = function () {
+        return Array.prototype.map.call(tbody.querySelectorAll('tr'), function (tr) {
+          var o = {};
+          tr.querySelectorAll('[data-k]').forEach(function (i) { o[i.getAttribute('data-k')] = i.value; });
+          return o;
+        });
+      };
+      return wrap;
+    }
+
+    function tableField(label, table, hint) {
+      return el('div', { class: 'field' }, [el('label', {}, label), table].concat(hint ? [el('span', { class: 'hint' }, hint)] : []));
+    }
+
+    function resultEditor(container, m, data) {
+      var r = data.result;
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var fields = {
+        waktu: el('input', { class: 'input', id: 'r-waktu', maxlength: 200, value: r.waktu || '', placeholder: 'Perlu dikonfirmasi' }),
+        tempat: el('input', { class: 'input', id: 'r-tempat', maxlength: 300, value: r.tempat || '', placeholder: 'Perlu dikonfirmasi' }),
+        ringkasan: el('textarea', { class: 'textarea', id: 'r-ringkasan', rows: 10 }, r.ringkasan),
+        followUps: el('textarea', { class: 'textarea', id: 'r-followups', rows: 5 }, listToText(r.followUps)),
+        perluKonfirmasi: el('textarea', { class: 'textarea', id: 'r-konfirmasi', rows: 4 }, listToText(r.perluKonfirmasi))
+      };
+      var TBD = 'Belum ditentukan', TC = 'Perlu dikonfirmasi';
+      var tables = {
+        peserta: rowTable([
+          { key: 'nama', label: 'Nama', max: 200 },
+          { key: 'jabatan', label: 'Jabatan', max: 200, placeholder: 'Kosongkan bila tidak disebut' }
+        ], r.peserta, 'Tambah peserta'),
+        activities: rowTable([
+          { key: 'judul', label: 'Pokok bahasan', long: true, max: 300, width: '17%' },
+          { key: 'uraian', label: 'Uraian', long: true, max: 3000, width: '35%' },
+          { key: 'pic', label: 'PIC', long: true, max: 300, placeholder: TBD, width: '14%' },
+          { key: 'status', label: 'DOC', long: true, max: 100, placeholder: TC, width: '13%' },
+          { key: 'remarks', label: 'Remarks', long: true, max: 1000, placeholder: '-', width: '15%' }
+        ], r.activities, 'Tambah pembahasan'),
+        keputusan: rowTable([
+          { key: 'judul', label: 'Keputusan', max: 300, width: '30%' },
+          { key: 'uraian', label: 'Konteks, alasan, dan implikasi', long: true, max: 3000 }
+        ], r.keputusan, 'Tambah keputusan'),
+        actionItems: rowTable([
+          { key: 'tugas', label: 'Tugas', long: true, max: 3000, width: '32%' },
+          { key: 'pic', label: 'PIC', long: true, max: 300, placeholder: TBD, width: '14%' },
+          { key: 'deadline', label: 'Target', long: true, max: 200, placeholder: TC, width: '14%' },
+          { key: 'hasil', label: 'Hasil yang diharapkan', long: true, max: 1000, width: '18%' },
+          { key: 'ketergantungan', label: 'Ketergantungan', long: true, max: 1000, width: '16%' }
+        ], r.actionItems, 'Tambah action item'),
+        appendix: rowTable([
+          { key: 'judul', label: 'Judul', max: 300, width: '30%' },
+          { key: 'uraian', label: 'Isi', long: true, max: 3000 }
+        ], r.appendix, 'Tambah lampiran')
+      };
+      var save = el('button', { class: 'btn', type: 'submit' }, 'Simpan dan buat ulang DOCX');
+      var form = el('form', { class: 'result', novalidate: true }, [
+        el('div', { class: 'section-head' }, [el('h2', {}, 'Hasil meeting'), el('span', { class: 'muted' },
+          data.resultSource === 'edited' ? 'Diedit ' + App.fmt.relative(data.resultUpdatedAt) : 'Dibuat otomatis. Periksa sebelum dibagikan.')]),
+        errorBox,
+        el('div', { class: 'grid-2' }, [App.field('Waktu', fields.waktu), App.field('Tempat', fields.tempat)]),
+        App.field('Ringkasan', fields.ringkasan, 'Pisahkan paragraf dengan satu baris kosong.'),
+        tableField('Peserta', tables.peserta, 'Hanya nama yang disebut di rekaman.'),
+        tableField('Activity / Development', tables.activities, 'Satu baris per pokok bahasan. Kolom kosong tertulis "' + TBD + '" atau "' + TC + '" di dokumen.'),
+        tableField('Key Decisions', tables.keputusan, 'Hanya keputusan yang benar-benar disepakati. Pisahkan baris uraian dengan Enter.'),
+        tableField('Action items', tables.actionItems, 'Masuk ke bagian Follow-ups di dokumen, lengkap dengan PIC dan target.'),
+        App.field('Follow-ups lain', fields.followUps, 'Agenda tindak lanjut, hal yang menunggu persetujuan, dan agenda rapat berikutnya. Satu butir per baris.'),
+        tableField('Appendix', tables.appendix, 'Data, angka, referensi, dan catatan pendukung.'),
+        App.field('Perlu dikonfirmasi', fields.perluKonfirmasi, 'Hal yang belum jelas dari rekaman. Satu butir per baris; tampil di Appendix.'),
+        el('div', { class: 'actions' }, [save])
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        App.formError(errorBox, null);
+        var payload = {
+          waktu: fields.waktu.value,
+          tempat: fields.tempat.value,
+          ringkasan: fields.ringkasan.value,
+          followUps: textToList(fields.followUps.value),
+          perluKonfirmasi: textToList(fields.perluKonfirmasi.value)
+        };
+        Object.keys(tables).forEach(function (k) { payload[k] = tables[k].read(); });
+        App.busy(save, App.api('meetings.saveResult', { meetingId: m.id, result: payload }))
+          .then(function () { App.toast('Perubahan disimpan. Dokumen MoM sudah dibuat ulang.'); })
+          .catch(function (err) { App.formError(errorBox, err); });
+      });
+      container.appendChild(form);
+    }
+
+    /**
+     * Pilih template untuk export MoM. Pilihan berlaku untuk export ini saja dan tidak mengubah
+     * template default. Template nonaktif tampil tetapi tidak bisa dipilih.
+     */
+    function exportDialog(m, trigger) {
+      App.busy(trigger, App.api('templates.options', { meetingId: m.id })).then(function (data) {
+        var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+        var selected = data.selectedId;
+        var list = el('div', { class: 'choice-list', role: 'radiogroup', 'aria-label': 'Template dokumen' });
+        data.items.forEach(function (t) {
+          var input = el('input', { type: 'radio', name: 'mom-template', value: t.id, disabled: !t.available });
+          if (t.id === selected) input.checked = true;
+          input.addEventListener('change', function () { selected = t.id; });
+          var tags = [];
+          if (t.isDefault) tags.push(el('span', { class: 'tag' }, 'Default'));
+          if (t.id === data.lastTemplateId) tags.push(el('span', { class: 'tag tag--muted' }, 'Terakhir dipakai'));
+          if (!t.available) tags.push(el('span', { class: 'tag tag--muted' }, 'Nonaktif'));
+          list.appendChild(el('label', { class: 'choice' + (t.available ? '' : ' choice--disabled') }, [
+            input,
+            el('span', { class: 'choice__body' }, [
+              el('span', { class: 'choice__title' }, [el('span', {}, t.name)].concat(tags)),
+              t.description ? el('span', { class: 'choice__desc' }, t.description) : null,
+              el('span', { class: 'choice__meta' }, [t.format, t.mapping].filter(Boolean).join(' \u2022 '))
+            ])
+          ]));
+        });
+        var go = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('download') + '<span>Buat dan unduh</span>' });
+        go.addEventListener('click', function () {
+          App.formError(errorBox, null);
+          App.busy(go, App.api('meetings.export', { meetingId: m.id, templateId: selected })).then(function (file) {
+            App.downloadBase64(file);
+            App.closeDialog();
+            App.toast('MoM dibuat dengan template "' + file.templateName + '".' + (file.appended && file.appended.length ? ' Bagian yang tidak ada di template ditambahkan di akhir dokumen.' : ''));
+          }).catch(function (err) { App.formError(errorBox, err); });
+        });
+        var actions = [el('button', { class: 'btn', type: 'button', onclick: App.closeDialog }, 'Batal')];
+        if (m.hasMom) {
+          var last = el('button', { class: 'btn', type: 'button' }, 'Unduh dokumen terakhir');
+          last.addEventListener('click', function () {
+            App.busy(last, App.api('meetings.download', { meetingId: m.id, kind: 'mom' })).then(function (f) { App.downloadBase64(f); App.closeDialog(); })
+              .catch(function (err) { App.formError(errorBox, err); });
+          });
+          actions.push(last);
+        }
+        actions.push(go);
+        App.dialog({
+          title: 'Pilih template MoM',
+          description: 'Dokumen dibuat dari hasil meeting yang tersimpan, termasuk suntingan Anda. Pilihan ini hanya untuk unduhan ini dan tidak mengubah template default.',
+          body: el('div', {}, [errorBox, list]), wide: true, actions: actions
+        });
+      }).catch(function (err) { App.toast(err.message, 'error'); });
+    }
+
+    function transcriptBlock(text) {
+      if (!text) return null;
+      return el('details', { class: 'transcript section' }, [
+        el('summary', {}, 'Transkrip lengkap'),
+        el('pre', { class: 'transcript__text' }, text)
+      ]);
+    }
+
+    App.pages.meeting = function (container, ctx) {
+      function render() {
+        return App.api('meetings.result', { id: ctx.param }).then(function (data) {
+          if (ctx.stale()) return;
+          var m = data.meeting;
+          App.clear(container);
+          container.appendChild(el('a', { href: '#/meetings', class: 'btn btn--ghost btn--sm', style: 'margin-left:-12px;margin-bottom:16px', html: App.icon('back') + '<span>Riwayat meeting</span>' }));
+
+          var headActions = el('div', { class: 'actions' });
+          if (m.hasMom && m.status === 'completed') {
+            var dl = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('download') + '<span>Unduh MoM</span>' });
+            dl.addEventListener('click', function () { exportDialog(m, dl); });
+            headActions.appendChild(dl);
+          }
+          if (m.status === 'failed') {
+            var retry = el('button', { class: 'btn btn--primary', type: 'button' }, 'Coba lagi');
+            retry.addEventListener('click', function () {
+              App.busy(retry, App.api('meetings.retry', { id: m.id })).then(function () { App.toast('Rekaman masuk antrean lagi.'); render(); })
+                .catch(function (err) { App.toast(err.message, 'error'); });
+            });
+            headActions.appendChild(retry);
+          }
+          container.appendChild(el('div', { class: 'page-head' }, [
+            el('div', {}, [el('h1', {}, m.title), el('p', {}, App.fmt.date(m.meetingDate) + ', diunggah oleh ' + m.ownerName)]),
+            headActions
+          ]));
+          container.appendChild(steps(m.status));
+
+          if (m.status === 'queued' || m.status === 'processing' || App.meetingStatus[m.status] && App.meetingStatus[m.status][1] === 'progress') {
+            container.appendChild(el('div', { class: 'progress-panel' }, [
+              el('p', {}, m.progressText || (m.status === 'queued' ? 'Menunggu giliran diproses.' : 'Sedang diproses.')),
+              el('div', { class: 'progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(m.progressPercent || 0) },
+                el('div', { class: 'progress__bar', style: 'width:' + Math.max(3, m.progressPercent || 0) + '%' })),
+              el('p', { class: 'muted' }, 'Halaman ini memperbarui diri sendiri. Anda boleh menutupnya, proses tetap berjalan.')
+            ]));
+            setTimeout(function () { if (!ctx.stale() && !document.querySelector('.dialog-backdrop')) render().catch(function () {}); }, POLL_MS);
+          }
+          if (m.status === 'failed') {
+            container.appendChild(el('div', { class: 'form-error', role: 'alert' }, 'Proses gagal: ' + (m.errorMessage || 'alasan tidak diketahui.')));
+          }
+
+          if (data.result) resultEditor(container, m, data);
+          var tb = transcriptBlock(data.transcript);
+          if (tb) container.appendChild(tb);
+
+          var dlist = el('dl', { class: 'dl section' });
+          [['Meeting ID', m.id], ['File rekaman', m.recordingFileName + ' (' + App.fmt.bytes(m.recordingSizeBytes) + ')'], ['Waktu unggah', App.fmt.dateTime(m.uploadedAt)], ['Pembaruan terakhir', App.fmt.dateTime(m.updatedAt)]]
+            .forEach(function (r) { dlist.appendChild(el('dt', {}, r[0])); dlist.appendChild(el('dd', {}, r[1] || '-')); });
+          container.appendChild(dlist);
+        });
+      }
+      return render();
+    };
+  })();
+</script>
+
+    <script>
+  /**
+   * Halaman Superadmin (akun, template, log) dan Profil.
+   * Menyembunyikan menu bukan pengamanan: semua aksi di sini diperiksa ulang role-nya di server.
+   */
+  (function () {
+    var el = App.el;
+
+    // ================= Akun pengguna =================
+    App.pages.users = function (container, ctx) {
+      return App.api('users.list').then(function (data) {
+        if (ctx.stale()) return;
+        App.clear(container);
+        var full = data.total >= data.maxAccounts;
+        var addBtn = el('button', { class: 'btn btn--primary', type: 'button', disabled: full }, 'Tambah akun');
+        addBtn.addEventListener('click', function () { userDialog(null); });
+
+        container.appendChild(el('div', { class: 'page-head' }, [
+          el('div', {}, [el('h1', {}, 'Akun pengguna'), el('p', { class: 'num' }, data.total + ' dari ' + data.maxAccounts + ' akun terpakai, termasuk Superadmin.')]),
+          addBtn
+        ]));
+        if (full) container.appendChild(el('div', { class: 'notice notice--warn', style: 'margin-bottom:24px' }, 'Batas akun sudah penuh. Akun nonaktif tetap dihitung, jadi akun baru belum bisa dibuat.'));
+
+        var tbody = el('tbody');
+        var me = App.session.user.id;
+        data.items.forEach(function (u) {
+          var actions = el('div', { class: 'actions' });
+          var edit = el('button', { class: 'btn btn--sm', type: 'button' }, 'Ubah');
+          edit.addEventListener('click', function () { userDialog(u); });
+          actions.appendChild(edit);
+          if (u.id !== me) {
+            var reset = el('button', { class: 'btn btn--sm', type: 'button' }, 'Reset kata sandi');
+            reset.addEventListener('click', function () { resetPassword(u); });
+            var toggle = el('button', { class: 'btn btn--sm' + (u.status === 'active' ? ' btn--danger' : ''), type: 'button' }, u.status === 'active' ? 'Nonaktifkan' : 'Aktifkan');
+            toggle.addEventListener('click', function () { toggleStatus(u); });
+            actions.appendChild(reset);
+            actions.appendChild(toggle);
+          }
+          tbody.appendChild(el('tr', {}, [
+            el('td', {}, [el('div', { class: 'cell-title' }, u.fullName || u.username), el('div', { class: 'cell-sub' }, '@' + u.username + (u.id === me ? ' (Anda)' : ''))]),
+            el('td', { 'data-label': 'Jabatan' }, u.jobTitle || '-'),
+            el('td', { 'data-label': 'Role' }, u.role === 'superadmin' ? 'Superadmin' : 'User'),
+            el('td', {}, el('span', { class: 'status status--' + (u.status === 'active' ? 'ok' : 'off') }, u.status === 'active' ? 'Aktif' : 'Nonaktif')),
+            el('td', { 'data-label': 'Dibuat', class: 'num' }, App.fmt.dateTime(u.createdAt)),
+            el('td', { 'data-label': 'Terakhir masuk', class: 'num' }, u.lastLoginAt ? App.fmt.relative(u.lastLoginAt) : 'Belum pernah'),
+            el('td', { class: 'right' }, actions)
+          ]));
+        });
+        container.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table table--stack' }, [
+          el('thead', {}, el('tr', {}, ['Nama', 'Jabatan', 'Role', 'Status', 'Dibuat', 'Terakhir masuk', ''].map(function (h) { return el('th', { scope: 'col' }, h); }))),
+          tbody
+        ])));
+      });
+    };
+
+    function showTemporaryPassword(title, user, password) {
+      App.dialog({
+        title: title,
+        description: 'Berikan kata sandi sementara ini kepada ' + (user.fullName || user.username) + '. Kata sandi hanya ditampilkan sekali dan wajib diganti saat masuk pertama kali.',
+        body: el('div', {}, [el('p', {}, ['Username: ', el('strong', {}, user.username)]), App.secretBox(password)]),
+        actions: [el('button', { class: 'btn btn--primary', type: 'button', onclick: function () { App.closeDialog(); App.render(); } }, 'Selesai')],
+        persistent: true
+      });
+    }
+
+    function userDialog(user) {
+      var isNew = !user;
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var username = el('input', { class: 'input', id: 'u-username', maxlength: 32, autocapitalize: 'none', spellcheck: 'false', value: isNew ? '' : user.username, disabled: !isNew });
+      var fullName = el('input', { class: 'input', id: 'u-name', maxlength: 100, value: isNew ? '' : (user.fullName || '') });
+      var jobTitle = el('input', { class: 'input', id: 'u-job', maxlength: 100, value: isNew ? '' : (user.jobTitle || '') });
+      var save = el('button', { class: 'btn btn--primary', type: 'submit', form: 'user-form' }, isNew ? 'Buat akun' : 'Simpan perubahan');
+      var form = el('form', { id: 'user-form', novalidate: true }, [
+        errorBox,
+        App.field('Username', username, isNew ? 'Huruf kecil, angka, titik, garis bawah, atau tanda hubung. Tidak dapat diubah setelah dibuat.' : 'Username tidak dapat diubah.'),
+        App.field('Nama lengkap', fullName),
+        App.field('Jabatan', jobTitle, 'Opsional.')
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var req = isNew
+          ? App.api('users.create', { username: username.value, fullName: fullName.value, jobTitle: jobTitle.value })
+          : App.api('users.update', { id: user.id, fullName: fullName.value, jobTitle: jobTitle.value });
+        App.busy(save, req).then(function (res) {
+          if (isNew) showTemporaryPassword('Akun berhasil dibuat', res.user, res.temporaryPassword);
+          else { App.closeDialog(); App.toast('Perubahan akun disimpan.'); App.render(); }
+        }).catch(function (err) { App.formError(errorBox, err); });
+      });
+      App.dialog({
+        title: isNew ? 'Tambah akun' : 'Ubah akun',
+        description: isNew ? 'Akun baru mendapat role User dan kata sandi sementara.' : null,
+        body: form,
+        actions: [el('button', { class: 'btn', type: 'button', onclick: App.closeDialog }, 'Batal'), save]
+      });
+    }
+
+    function resetPassword(u) {
+      App.confirm({
+        title: 'Reset kata sandi ' + (u.fullName || u.username) + '?',
+        description: 'Kata sandi lama langsung tidak berlaku dan semua sesi akun ini berakhir. Anda akan mendapat kata sandi sementara yang baru.',
+        confirmLabel: 'Reset kata sandi',
+        danger: true,
+        action: function () { return App.api('users.resetPassword', { id: u.id }); }
+      }).then(function (res) { showTemporaryPassword('Kata sandi berhasil di-reset', res.user, res.temporaryPassword); });
+    }
+
+    function toggleStatus(u) {
+      var deactivate = u.status === 'active';
+      App.confirm({
+        title: (deactivate ? 'Nonaktifkan ' : 'Aktifkan ') + (u.fullName || u.username) + '?',
+        description: deactivate
+          ? 'Akun tidak bisa masuk dan sesi yang sedang berjalan langsung berakhir. Data meeting miliknya tetap tersimpan.'
+          : 'Akun bisa masuk lagi dengan kata sandi terakhirnya.',
+        confirmLabel: deactivate ? 'Nonaktifkan' : 'Aktifkan',
+        danger: deactivate,
+        action: function () { return App.api('users.update', { id: u.id, status: deactivate ? 'inactive' : 'active' }); }
+      }).then(function () { App.toast(deactivate ? 'Akun dinonaktifkan.' : 'Akun diaktifkan.'); App.render(); });
+    }
+
+    // ================= Template =================
+    var MAX_TEMPLATE = 10 * 1048576;
+
+    function docxInfoText(info) {
+      if (!info) return '';
+      var parts = [info.tables + ' tabel', info.paragraphs + ' paragraf'];
+      if (info.images) parts.push(info.images + ' gambar');
+      if (info.headers || info.footers) parts.push('header/footer');
+      return parts.join(', ');
+    }
+
+    App.pages.templates = function (container, ctx) {
+      return App.api('templates.list').then(function (data) {
+        if (ctx.stale()) return;
+        App.clear(container);
+        var addBtn = el('button', { class: 'btn btn--primary', type: 'button', html: App.icon('upload') + '<span>Unggah template</span>' });
+        addBtn.addEventListener('click', templateUploadDialog);
+        container.appendChild(el('div', { class: 'page-head' }, [
+          el('div', {}, [el('h1', {}, 'Template dokumen'), el('p', {}, 'Template DOCX untuk dokumen MoM. Pengguna memilih template saat mengunduh MoM; template default terpilih otomatis.')]),
+          addBtn
+        ]));
+        if (!data.items.length) {
+          container.appendChild(App.emptyState('Belum ada template', 'Unggah template DOCX yang biasa dipakai untuk notulen rapat. Sampai ada template, dokumen memakai template bawaan.'));
+          return;
+        }
+        var tbody = el('tbody');
+        data.items.forEach(function (t) {
+          var actions = el('div', { class: 'actions' });
+          var detail = el('button', { class: 'btn btn--sm', type: 'button' }, 'Detail');
+          detail.addEventListener('click', function () { templateDetailDialog(t.id); });
+          actions.appendChild(detail);
+          if (!t.isDefault && t.isActive) {
+            var makeDefault = el('button', { class: 'btn btn--sm', type: 'button' }, 'Jadikan default');
+            makeDefault.addEventListener('click', function () {
+              App.confirm({
+                title: 'Jadikan "' + t.name + '" template default?',
+                description: 'Template default terpilih otomatis saat pengguna mengunduh MoM dan dipakai untuk dokumen yang dibuat setelah pemrosesan selesai. Dokumen yang sudah dibuat tidak berubah.',
+                confirmLabel: 'Jadikan default',
+                action: function () { return App.api('templates.setDefault', { id: t.id }); }
+              }).then(function () { App.toast('Template default diperbarui.'); App.render(); });
+            });
+            actions.appendChild(makeDefault);
+          }
+          if (!t.isDefault) {
+            var toggle = el('button', { class: 'btn btn--sm', type: 'button' }, t.isActive ? 'Nonaktifkan' : 'Aktifkan');
+            toggle.addEventListener('click', function () {
+              App.busy(toggle, App.api('templates.setActive', { id: t.id, active: !t.isActive }))
+                .then(function () { App.toast(t.isActive ? 'Template dinonaktifkan. Template ini tidak bisa dipilih untuk export baru.' : 'Template diaktifkan.'); App.render(); })
+                .catch(function (err) { App.toast(err.message, 'error'); });
+            });
+            actions.appendChild(toggle);
+          }
+          var status = t.isDefault ? el('span', { class: 'status status--ok' }, 'Default')
+            : el('span', { class: 'status status--' + (t.isActive ? 'progress' : 'off') }, t.isActive ? 'Aktif' : 'Nonaktif');
+          tbody.appendChild(el('tr', {}, [
+            el('td', {}, [el('div', { class: 'cell-title' }, t.name), el('div', { class: 'cell-sub' }, t.description || t.docxFileName)]),
+            el('td', { 'data-label': 'Format' }, [el('div', {}, t.formatLabel), el('div', { class: 'cell-sub' }, docxInfoText(t.docxInfo))]),
+            el('td', { 'data-label': 'Status' }, status),
+            el('td', { 'data-label': 'Diunggah', class: 'num' }, App.fmt.date(t.createdAt) + (t.uploadedBy ? ' oleh ' + t.uploadedBy : '')),
+            el('td', { class: 'right' }, actions)
+          ]));
+        });
+        container.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table table--stack' }, [
+          el('thead', {}, el('tr', {}, ['Template', 'Format', 'Status', 'Diunggah', ''].map(function (h) { return el('th', { scope: 'col' }, h); }))),
+          tbody
+        ])));
+      });
+    };
+
+    function readWholeFile(file, maxBytes, label) {
+      if (file.size > maxBytes) return Promise.reject({ message: label + ' maksimal ' + Math.round(maxBytes / 1048576) + ' MB.' });
+      return App.readSliceBase64(file);
+    }
+
+    function analysisBlock(lines, aiError) {
+      return el('div', { class: 'mapping' }, [
+        el('h3', {}, 'Pemetaan isi MoM ke template'),
+        el('ul', {}, (lines || []).map(function (l) { return el('li', {}, l); }))
+      ].concat(aiError && !(lines || []).some(function (l) { return l.indexOf(aiError) !== -1; }) ? [el('p', { class: 'muted' }, 'Analisis AI: ' + aiError)] : []));
+    }
+
+    function showAnalysis(title, res) {
+      App.dialog({
+        title: title,
+        description: 'Periksa ringkasan pemetaan di bawah. Bagian template yang tidak dikenali dibiarkan apa adanya.',
+        body: analysisBlock(res.analysis.summary, res.analysis.aiError), wide: true,
+        actions: [el('button', { class: 'btn btn--primary', type: 'button', onclick: function () { App.closeDialog(); App.render(); } }, 'Selesai')]
+      });
+    }
+
+    function templateUploadDialog() {
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var name = el('input', { class: 'input', id: 't-name', maxlength: 120 });
+      var docTitle = el('input', { class: 'input', id: 't-title', maxlength: 200, placeholder: 'Contoh: Notulen Rapat' });
+      var desc = el('textarea', { class: 'textarea', id: 't-desc', maxlength: 500 });
+      var file = el('input', { class: 'input', id: 't-file', type: 'file', accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+      var save = el('button', { class: 'btn btn--primary', type: 'submit', form: 'tpl-form' }, 'Unggah dan analisis');
+      var form = el('form', { id: 'tpl-form', novalidate: true }, [
+        errorBox,
+        App.field('Nama template', name),
+        App.field('Deskripsi', desc, 'Tampil saat pengguna memilih template. Contoh: "MoM rapat mingguan GTI".'),
+        App.field('Judul dokumen', docTitle, 'Opsional. Dipakai bila template punya isian judul dokumen.'),
+        App.field('File DOCX', file, 'Maksimal 10 MB. Isi file diperiksa (bukan hanya ekstensi) dan tidak diubah. Struktur template dianalisis AI, biasanya 10 sampai 40 detik.')
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var f = file.files && file.files[0];
+        if (!name.value.trim()) return App.formError(errorBox, { message: 'Isi nama template.' });
+        if (!f) return App.formError(errorBox, { message: 'Pilih file DOCX.' });
+        var work = readWholeFile(f, MAX_TEMPLATE, 'File template').then(function (b64) {
+          return App.api('templates.upload', { name: name.value, documentTitle: docTitle.value, description: desc.value, fileName: f.name, data: b64 });
+        });
+        App.busy(save, work).then(function (res) { App.toast('Template berhasil diunggah.'); showAnalysis('Template "' + res.template.name + '" siap dipakai', res); })
+          .catch(function (err) { App.formError(errorBox, err); });
+      });
+      App.dialog({ title: 'Unggah template', body: form, wide: true, actions: [el('button', { class: 'btn', type: 'button', onclick: App.closeDialog }, 'Batal'), save] });
+    }
+
+    function templateDetailDialog(id) {
+      App.api('templates.detail', { id: id }).then(function (data) {
+        var t = data.template;
+        var dl = el('dl', { class: 'dl' });
+        [['File', t.docxFileName + ' (' + App.fmt.bytes(t.docxSizeBytes) + ')'], ['Isi dokumen', docxInfoText(t.docxInfo) || '-'], ['Format', t.formatLabel],
+          ['Dianalisis', t.analyzedAt ? App.fmt.dateTime(t.analyzedAt) : 'Belum'], ['Judul dokumen', t.documentTitle || '-'], ['Logo tambahan', t.hasLogo ? t.logoFileName : '-'],
+          ['Status', t.isDefault ? 'Default' : t.isActive ? 'Aktif' : 'Nonaktif'], ['Deskripsi', t.description || '-']]
+          .forEach(function (r) { dl.appendChild(el('dt', {}, r[0])); dl.appendChild(el('dd', {}, r[1])); });
+        var edit = el('button', { class: 'btn', type: 'button' }, 'Ubah info');
+        edit.addEventListener('click', function () { templateEditDialog(t); });
+        var replace = el('button', { class: 'btn', type: 'button' }, 'Ganti file');
+        replace.addEventListener('click', function () { templateReplaceDialog(t); });
+        var analyze = el('button', { class: 'btn', type: 'button' }, 'Analisis ulang');
+        analyze.addEventListener('click', function () {
+          App.busy(analyze, App.api('templates.analyze', { id: t.id }))
+            .then(function (res) { App.toast('Analisis selesai.'); showAnalysis('Hasil analisis "' + t.name + '"', res); })
+            .catch(function (err) { App.toast(err.message, 'error'); });
+        });
+        var del = el('button', { class: 'btn btn--danger', type: 'button' }, 'Hapus');
+        del.addEventListener('click', function () {
+          App.confirm({
+            title: 'Hapus template "' + t.name + '"?',
+            description: 'Template hilang dari daftar dan tidak bisa dipilih lagi. Dokumen MoM yang sudah pernah dibuat dengan template ini tidak berubah, dan file template tetap tersimpan di Google Drive.' + (t.isDefault ? ' Template ini default; template aktif lain (atau template bawaan) akan menjadi default.' : ''),
+            confirmLabel: 'Hapus template', danger: true,
+            action: function () { return App.api('templates.remove', { id: t.id }); }
+          }).then(function (r) { App.toast('Template dihapus. Default sekarang: ' + r.newDefault + '.'); App.render(); });
+        });
+        App.dialog({
+          title: t.name, wide: true,
+          body: el('div', {}, [dl, analysisBlock(t.mappingSummary, t.aiError)]),
+          actions: [del, analyze, replace, edit, el('button', { class: 'btn btn--primary', type: 'button', onclick: App.closeDialog }, 'Tutup')]
+        });
+      }).catch(function (err) { App.toast(err.message, 'error'); });
+    }
+
+    function templateReplaceDialog(t) {
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var file = el('input', { class: 'input', id: 'tr-file', type: 'file', accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+      var save = el('button', { class: 'btn btn--primary', type: 'submit', form: 'tpl-rep-form' }, 'Ganti dan analisis');
+      var form = el('form', { id: 'tpl-rep-form', novalidate: true }, [
+        errorBox,
+        App.field('File DOCX baru', file, 'File lama tetap disimpan di Google Drive. Dokumen MoM yang sudah dibuat tidak berubah.')
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var f = file.files && file.files[0];
+        if (!f) return App.formError(errorBox, { message: 'Pilih file DOCX.' });
+        var work = readWholeFile(f, MAX_TEMPLATE, 'File template').then(function (b64) {
+          return App.api('templates.replaceFile', { id: t.id, fileName: f.name, data: b64 });
+        });
+        App.busy(save, work).then(function (res) { App.toast('File template diganti.'); showAnalysis('Template "' + t.name + '" diperbarui', res); })
+          .catch(function (err) { App.formError(errorBox, err); });
+      });
+      App.dialog({ title: 'Ganti file "' + t.name + '"', body: form, wide: true, actions: [el('button', { class: 'btn', type: 'button', onclick: App.closeDialog }, 'Batal'), save] });
+    }
+
+    function templateEditDialog(t) {
+      var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
+      var name = el('input', { class: 'input', id: 'te-name', maxlength: 120, value: t.name });
+      var docTitle = el('input', { class: 'input', id: 'te-title', maxlength: 200, value: t.documentTitle || '' });
+      var desc = el('textarea', { class: 'textarea', id: 'te-desc', maxlength: 500 }, t.description || '');
+      var logo = el('input', { class: 'input', id: 'te-logo', type: 'file', accept: '.png,.jpg,.jpeg,image/png,image/jpeg' });
+      var save = el('button', { class: 'btn btn--primary', type: 'submit', form: 'tpl-edit-form' }, 'Simpan perubahan');
+      var form = el('form', { id: 'tpl-edit-form', novalidate: true }, [
+        errorBox,
+        App.field('Nama template', name),
+        App.field('Deskripsi', desc),
+        App.field('Judul dokumen', docTitle),
+        App.field('Logo', logo, (t.hasLogo ? 'Logo saat ini: ' + t.logoFileName + '. ' : '') + 'PNG atau JPG, maksimal 2 MB. Kosongkan bila tidak diganti.')
+      ]);
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var work = App.api('templates.update', { id: t.id, name: name.value, documentTitle: docTitle.value, description: desc.value });
+        var f = logo.files && logo.files[0];
+        if (f) {
+          work = work.then(function () { return readWholeFile(f, 2 * 1048576, 'Logo'); })
+            .then(function (b64) { return App.api('templates.uploadLogo', { id: t.id, fileName: f.name, data: b64 }); });
+        }
+        App.busy(save, work).then(function () { App.closeDialog(); App.toast('Template diperbarui.'); App.render(); })
+          .catch(function (err) { App.formError(errorBox, err); });
+      });
+      App.dialog({ title: 'Ubah info template', body: form, wide: true, actions: [el('button', { class: 'btn', type: 'button', onclick: App.closeDialog }, 'Batal'), save] });
+    }
+
+    // ================= Log aktivitas =================
+    var ACTION_LABELS = {
+      'auth.login': 'Masuk', 'auth.logout': 'Keluar', 'auth.login_failed': 'Gagal masuk', 'auth.login_blocked': 'Masuk diblokir sementara',
+      'auth.password_changed': 'Ganti kata sandi', 'auth.password_change_failed': 'Gagal ganti kata sandi',
+      'user.created': 'Membuat akun', 'user.updated': 'Mengubah akun', 'user.activated': 'Mengaktifkan akun',
+      'user.deactivated': 'Menonaktifkan akun', 'user.password_reset': 'Reset kata sandi akun',
+      'meeting.uploaded': 'Mengunggah meeting', 'meeting.downloaded': 'Mengunduh hasil meeting',
+      'template.uploaded': 'Mengunggah template', 'template.updated': 'Mengubah template', 'template.activated': 'Mengaktifkan template',
+      'template.deactivated': 'Menonaktifkan template', 'template.default_set': 'Mengganti template default', 'template.deleted': 'Menghapus template',
+      'template.file_replaced': 'Mengganti file template', 'template.analyzed': 'Menganalisis template', 'meeting.exported': 'Mengekspor MoM',
+      'template.logo_updated': 'Mengganti logo template', 'settings.updated': 'Mengubah pengaturan',
+      'worker.claimed': 'AI Worker mengambil antrean', 'worker.result_uploaded': 'AI Worker mengunggah hasil',
+      'worker.completed': 'AI Worker menyelesaikan proses', 'worker.failed': 'AI Worker gagal memproses',
+      'system.setup': 'Setup sistem', 'system.superadmin_created': 'Superadmin pertama dibuat', 'system.password_reset': 'Reset kata sandi dari editor'
+    };
+    var ACTION_GROUPS = [['', 'Semua aktivitas'], ['auth', 'Masuk dan keluar'], ['user', 'Akun'], ['meeting', 'Meeting'], ['template', 'Template'], ['settings', 'Pengaturan'], ['worker', 'AI Worker'], ['system', 'Sistem']];
+
+    function describe(row) {
+      var d = row.details || {};
+      var parts = [];
+      if (d.targetUsername) parts.push('Akun @' + d.targetUsername);
+      if (d.newUsername) parts.push('Akun @' + d.newUsername);
+      if (d.fields) parts.push('Kolom: ' + d.fields.join(', '));
+      if (d.key) parts.push(d.key + ': ' + d.from + ' menjadi ' + d.to);
+      if (d.name) parts.push(d.name);
+      if (d.kind) parts.push(d.kind === 'mom' ? 'Dokumen MoM' : 'Transkrip');
+      if (d.reason) parts.push({ wrong_password: 'Kata sandi salah', unknown_user: 'Username tidak terdaftar', inactive_account: 'Akun nonaktif', wrong_current_password: 'Kata sandi saat ini salah' }[d.reason] || d.reason);
+      if (d.retryAfterMinutes) parts.push('Coba lagi dalam ' + d.retryAfterMinutes + ' menit');
+      if (row.targetType === 'meeting' && row.targetId) parts.push(row.targetId);
+      return parts.join('. ') || '-';
+    }
+
+    App.pages.logs = function (container, ctx) {
+      var logState = App.pageState.logs = App.pageState.logs || { action: '', dateFrom: '', dateTo: '', offset: 0 };
+      var results = el('div');
+      var action = el('select', { class: 'select', id: 'l-action' }, ACTION_GROUPS.map(function (g) { return el('option', { value: g[0], selected: g[0] === logState.action }, g[1]); }));
+      var from = el('input', { class: 'input', id: 'l-from', type: 'date', value: logState.dateFrom });
+      var to = el('input', { class: 'input', id: 'l-to', type: 'date', value: logState.dateTo });
+
+      function load() {
+        App.clear(results).appendChild(App.skeleton(8));
+        App.layout.setProgress(true);
+        return App.api('logs.list', { action: logState.action, dateFrom: logState.dateFrom, dateTo: logState.dateTo, offset: logState.offset, limit: 50 })
+          .then(function (data) {
+            if (ctx.stale()) return;
+            App.clear(results);
+            if (!data.total) { results.appendChild(App.emptyState('Tidak ada aktivitas', 'Belum ada aktivitas yang cocok dengan filter ini.')); return; }
+            var tbody = el('tbody');
+            data.items.forEach(function (r) {
+              tbody.appendChild(el('tr', {}, [
+                el('td', { class: 'num' }, App.fmt.dateTime(r.timestamp)),
+                el('td', {}, el('div', { class: 'cell-title' }, ACTION_LABELS[r.action] || r.action)),
+                el('td', { 'data-label': 'Pengguna' }, r.username || '-'),
+                el('td', {}, el('span', { class: 'status status--' + (r.status === 'success' ? 'ok' : 'danger') }, r.status === 'success' ? 'Berhasil' : 'Gagal')),
+                el('td', { 'data-label': 'Detail', class: 'muted' }, describe(r))
+              ]));
+            });
+            results.appendChild(el('div', { class: 'table-wrap' }, el('table', { class: 'table table--stack' }, [
+              el('thead', {}, el('tr', {}, ['Waktu', 'Aktivitas', 'Pengguna', 'Status', 'Detail'].map(function (h) { return el('th', { scope: 'col' }, h); }))),
+              tbody
+            ])));
+            results.appendChild(App.pager(data, function (offset) { logState.offset = offset; load(); }));
+          })
+          .catch(function (err) { if (!ctx.stale()) App.clear(results).appendChild(App.errorState(err, load)); })
+          .then(function () { App.layout.setProgress(false); });
+      }
+
+      [action, from, to].forEach(function (input) {
+        input.addEventListener('change', function () {
+          logState.action = action.value; logState.dateFrom = from.value; logState.dateTo = to.value; logState.offset = 0;
+          load();
+        });
+      });
+
+      App.clear(container);
+      container.appendChild(el('div', { class: 'page-head' }, el('div', {}, [el('h1', {}, 'Log aktivitas'), el('p', {}, 'Catatan aktivitas pengguna dan sistem. Kata sandi dan isi meeting tidak pernah dicatat.')])));
+      container.appendChild(el('div', { class: 'filters' }, [
+        el('div', { class: 'field' }, [el('label', { for: 'l-action' }, 'Aktivitas'), action]),
+        el('div', { class: 'field' }, [el('label', { for: 'l-from' }, 'Dari tanggal'), from]),
+        el('div', { class: 'field' }, [el('label', { for: 'l-to' }, 'Sampai tanggal'), to])
+      ]));
+      container.appendChild(results);
+      return load();
+    };
+
+    // ================= Profil =================
+    var SETTING_LABELS = {
+      recording_retention_days: ['Masa simpan rekaman', 'hari'],
+      max_upload_mb: ['Batas ukuran rekaman', 'MB'],
+      worker_offline_after_minutes: ['AI Worker dianggap offline setelah', 'menit']
+    };
+
+    function settingsSection() {
+      var section = el('section', { class: 'section' }, [el('h2', { style: 'margin-bottom:8px' }, 'Pengaturan sistem'), el('p', { class: 'muted', style: 'margin-bottom:20px' }, 'Hanya Superadmin yang dapat mengubah. Setiap perubahan tercatat di log.')]);
+      var body = el('div', {}, App.skeleton(3));
+      section.appendChild(body);
+      App.api('settings.list').then(function (data) {
+        App.clear(body);
+        data.settings.forEach(function (s) {
+          var meta = SETTING_LABELS[s.key] || [s.key, ''];
+          var input = el('input', { class: 'input num', id: 'set-' + s.key, type: 'number', min: s.min, max: s.max, value: s.value, style: 'max-width:140px' });
+          var save = el('button', { class: 'btn', type: 'submit' }, 'Simpan');
+          var form = el('form', { class: 'filters', novalidate: true }, [
+            el('div', { class: 'field' }, [el('label', { for: 'set-' + s.key }, meta[0] + ' (' + meta[1] + ')'), input]),
+            save
+          ]);
+          form.addEventListener('submit', function (e) {
+            e.preventDefault();
+            App.busy(save, App.api('settings.update', { key: s.key, value: input.value }))
+              .then(function () { App.toast('Pengaturan disimpan.'); })
+              .catch(function (err) { App.toast(err.message, 'error'); });
+          });
+          body.appendChild(form);
+        });
+      }).catch(function (err) { App.clear(body).appendChild(App.errorState(err)); });
+      return section;
+    }
+
+    App.pages.profile = function (container) {
+      var u = App.session.user;
+      App.clear(container);
+      container.appendChild(el('div', { class: 'page-head' }, [
+        el('div', {}, [el('h1', {}, 'Profil'), el('p', {}, 'Informasi akun Anda. Nama dan jabatan diubah oleh Superadmin.')]),
+        el('button', { class: 'btn', type: 'button', onclick: App.logout, html: App.icon('logout') + '<span>Keluar</span>' })
+      ]));
+      var dl = el('dl', { class: 'dl', style: 'max-width:640px' });
+      [['Nama', u.fullName], ['Username', u.username], ['Jabatan', u.jobTitle], ['Role', u.role === 'superadmin' ? 'Superadmin' : 'User'], ['Akun dibuat', App.fmt.dateTime(u.createdAt)]]
+        .forEach(function (r) { dl.appendChild(el('dt', {}, r[0])); dl.appendChild(el('dd', {}, r[1] || '-')); });
+      container.appendChild(dl);
+      container.appendChild(el('section', { class: 'section', style: 'max-width:420px' }, [el('h2', { style: 'margin-bottom:20px' }, 'Ganti kata sandi'), App.changePasswordForm()]));
+      if (App.isSuperadmin()) container.appendChild(settingsSection());
+      return Promise.resolve();
+    };
+  })();
+</script>
+
+    <script>
+  /** Alur utama: preloader, login, render halaman berdasarkan hash URL. */
+  (function () {
+    var el = App.el;
+    var ADMIN_ROUTES = { templates: true, users: true, logs: true };
+
+    function hidePreloader() {
+      var p = document.getElementById('preloader');
+      if (!p || p.classList.contains('is-done')) return;
+      p.classList.add('is-done');
+      setTimeout(function () { p.remove(); }, 250);
+    }
+
+    App.startSession = function (token, user) {
+      App.pageState = {};
+      App.limits = {};
+      App.session.token = token;
+      App.session.user = user;
+      if (user.mustChangePassword) App.pages.forceChangePassword();
+      else App.enterApp();
+    };
+
+    App.enterApp = function () {
+      document.getElementById('app').hidden = false;
+      App.layout.mount();
+      if (!location.hash || location.hash === '#/' || location.hash === '#') App.replaceRoute('dashboard');
+      App.render();
+    };
+
+    App.logout = function () {
+      var token = App.session.token;
+      App.session.token = null;
+      App.session.user = null;
+      App.closeDialog();
+      // Akun berikutnya yang masuk mulai dari dashboard, bukan halaman terakhir akun ini.
+      App.replaceRoute('dashboard');
+      // Token dikirim langsung karena App.session sudah dikosongkan lebih dulu.
+      if (token) App.apiFireAndForget({ action: 'auth.logout', token: token, payload: {} });
+      App.pages.login('Anda sudah keluar.');
+    };
+
+    App.onSessionLost = function (message) {
+      if (!App.session.token) return;
+      App.session.token = null;
+      App.session.user = null;
+      App.closeDialog();
+      App.pages.login(message);
+    };
+
+    /** Render halaman sesuai hash. Respons lama diabaikan bila user sudah pindah halaman. */
+    App.render = function () {
+      if (!App.session.token || !App.layout.content) return;
+      var route = App.parseRoute();
+      var page = App.pages[route.name] && ['login', 'forceChangePassword', 'notReady'].indexOf(route.name) === -1 ? route.name : null;
+      var container = App.layout.content;
+      var seq = ++App.routeSeq;
+      var ctx = { param: route.param, stale: function () { return seq !== App.routeSeq; } };
+
+      App.layout.setActive(route.name);
+      App.closeDialog();
+      if (!page) {
+        App.clear(container).appendChild(App.emptyState('Halaman tidak ditemukan', 'Alamat yang Anda buka tidak tersedia.', el('a', { class: 'btn', href: '#/dashboard' }, 'Kembali ke dashboard')));
+        return;
+      }
+      if (ADMIN_ROUTES[page] && !App.isSuperadmin()) {
+        // Hanya tampilan. Server tetap menolak aksi Superadmin dari akun User.
+        App.clear(container).appendChild(App.emptyState('Tidak ada akses', 'Halaman ini hanya untuk Superadmin.', el('a', { class: 'btn', href: '#/dashboard' }, 'Kembali ke dashboard')));
+        return;
+      }
+
+      App.clear(container).appendChild(App.skeleton(6));
+      App.layout.setProgress(true);
+      window.scrollTo(0, 0);
+      var titleNames = { dashboard: 'Dashboard', meetings: 'Riwayat meeting', meeting: 'Detail meeting', templates: 'Template', users: 'Akun pengguna', logs: 'Log aktivitas', profile: 'Profil' };
+      document.title = (titleNames[page] || 'Gaspi') + ' | Gaspi Meeting Notes';
+
+      Promise.resolve()
+        .then(function () { return App.pages[page](container, ctx); })
+        .catch(function (err) {
+          if (ctx.stale() || !App.session.token) return;
+          App.clear(container).appendChild(App.errorState(err, App.render));
+        })
+        .then(function () { if (!ctx.stale()) App.layout.setProgress(false); });
+    };
+
+    window.addEventListener('hashchange', App.render);
+
+    /** Boot: cek kesiapan server, lalu tampilkan halaman masuk. Preloader hilang saat itu juga. */
+    function boot() {
+      document.getElementById('preloader-text').textContent = 'Menghubungkan ke server';
+      App.api('app.config')
+        .then(function (cfg) {
+          App.config = cfg;
+          if (!cfg.ready) App.pages.notReady();
+          else App.pages.login();
+          hidePreloader();
+        })
+        .catch(function (err) {
+          var text = document.getElementById('preloader-text');
+          text.textContent = err.message;
+          var retry = el('button', { class: 'btn', type: 'button', onclick: function () { retry.remove(); boot(); } }, 'Coba lagi');
+          text.parentNode.appendChild(retry);
+        });
+    }
+    boot();
+  })();
+</script>
+
+  </body>
+</html>
