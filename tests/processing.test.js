@@ -314,3 +314,67 @@ test('checkAiConnection memeriksa kunci dan model tanpa memproses rekaman', () =
   assert.equal(r.ok, false);
   assert.match(r.message, /gemini-3\.5-flash-lite/);
 });
+
+test('transkrip segmen dibersihkan dari baris di luar rentang waktu dan baris yang tumpang tindih', () => {
+  const m = boot();
+  const clean = m.gas.Processor_.cleanSegment;
+  // Kasus nyata: diminta 30:00-40:00, model mengulang menit 20-an dulu, lalu menulis ulang 30:00-30:16 yang sudah ada.
+  const raw = ['[20:00] Pembicara 2: ulangan lama.', '[23:45] Pembicara 2: ulangan lama juga.', 'lanjutan baris ulangan',
+    '[30:00] Pembicara 1: sudah ada di segmen sebelumnya.', '[30:16] Pembicara 1: juga sudah ada.',
+    '[30:26] Pembicara 1: baru.', 'lanjutan baris baru', '[31:27] Terima kasih.'].join('\n');
+  assert.equal(clean(raw, 1800, 2400, 1816), '[30:26] Pembicara 1: baru.\nlanjutan baris baru\n[31:27] Terima kasih.');
+  // Segmen pertama tanpa riwayat: semua baris di rentang dipertahankan, termasuk teks tanpa penanda waktu di awal.
+  assert.equal(clean('Pembuka\n[00:05] A: halo', 0, 600, -1), 'Pembuka\n[00:05] A: halo');
+  // Model memakai waktu relatif terhadap awal segmen: digeser ke waktu absolut.
+  assert.equal(clean('[00:10] A: satu\n[09:50] A: dua', 600, 1200, 598), '[10:10] A: satu\n[19:50] A: dua');
+  // Format jam:menit:detik untuk rekaman panjang.
+  assert.equal(clean('[1:00:05] A: x', 3600, 4200, 3599), '[1:00:05] A: x');
+});
+
+test('segmen yang seluruhnya di luar rentang diulang otomatis, transkrip akhir tanpa ulangan', () => {
+  const m = boot();
+  const u = user(m, 'fajar');
+  m.state.gemini.audioSeconds = 1500;
+  let bad = 1;
+  m.state.gemini.segmentText = (start, end) => {
+    if (start === 600 && bad > 0) { bad--; return '[25:00] Pembicara 3: audio menit 25 yang salah tempat.'; }
+    if (start === 1200) return '[05:00] Pembicara 2: ulangan menit lima.\n[20:00] Pembicara 1: isi pembicaraan detik 1200 sampai 1500.\n[AKHIR_AUDIO]';
+    return null;
+  };
+  const { meeting } = upload(m, u.token, 'Rapat Ulangan');
+  drain(m);
+  const d = m.call('meetings.get', { id: meeting.id }, u.token).data;
+  assert.equal(d.status, 'completed');
+  const transcript = m.call('meetings.result', { id: meeting.id }, u.token).data.transcript;
+  assert.ok(!/ulangan menit lima/.test(transcript), 'baris di luar rentang dibuang');
+  assert.ok(!/salah tempat/.test(transcript), 'segmen salah tidak dipakai');
+  assert.equal((transcript.match(/Pembicara 1/g) || []).length, 3, transcript);
+  assert.ok(m.state.gemini.segmentCalls >= 4, 'segmen kedua diminta ulang');
+});
+
+test('proses ulang dari editor: hanya lewat Script Property, menolak hasil yang sudah diedit', () => {
+  const m = boot();
+  const u = user(m, 'gita');
+  const { meeting } = upload(m, u.token, 'Rapat Ulang');
+  drain(m);
+  assert.equal(m.call('meetings.get', { id: meeting.id }, u.token).data.status, 'completed');
+  assert.equal(m.gas.reprocessMeeting().ok, false, 'tanpa property tidak melakukan apa-apa');
+  const callsBefore = m.state.gemini.segmentCalls;
+  m.state.properties.REPROCESS_MEETING_ID = meeting.id;
+  assert.equal(m.gas.reprocessMeeting().ok, true);
+  assert.equal(m.state.properties.REPROCESS_MEETING_ID, undefined, 'property dihapus setelah dipakai');
+  assert.equal(m.call('meetings.get', { id: meeting.id }, u.token).data.status, 'queued');
+  drain(m);
+  const after = m.call('meetings.result', { id: meeting.id }, u.token).data;
+  assert.equal(after.meeting.status, 'completed');
+  assert.equal(m.state.gemini.segmentCalls - callsBefore, 3, 'transkrip dibuat ulang dari awal');
+  assert.equal((after.transcript.match(/Pembicara 1/g) || []).length, 3, 'transkrip lama tidak tertumpuk');
+  // Setelah diedit pengguna, proses ulang ditolak.
+  const r = after.result;
+  r.ringkasan = 'Diedit manual.';
+  assert.equal(m.call('meetings.saveResult', { meetingId: meeting.id, result: r }, u.token).ok, true);
+  m.state.properties.REPROCESS_MEETING_ID = meeting.id;
+  const denied = m.gas.reprocessMeeting();
+  assert.equal(denied.ok, false);
+  assert.match(denied.message, /sudah diedit/);
+});

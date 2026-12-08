@@ -360,7 +360,9 @@ function createMock(options = {}) {
         const m = /rentang waktu (\d+):(\d+) sampai (\d+):(\d+)/.exec(prompt);
         const start = Number(m[1]) * 60 + Number(m[2]);
         const end = Number(m[3]) * 60 + Number(m[4]);
-        if (start >= g.audioSeconds) text = '[AKHIR_AUDIO]';
+        const custom = g.segmentText && g.segmentText(start, end, g.segmentCalls);
+        if (custom !== undefined && custom !== null) text = custom;
+        else if (start >= g.audioSeconds) text = '[AKHIR_AUDIO]';
         else {
           text = '[' + m[1] + ':' + m[2] + '] Pembicara 1: isi pembicaraan detik ' + start + ' sampai ' + Math.min(end, g.audioSeconds) + '.';
           if (end >= g.audioSeconds) text += '\n[AKHIR_AUDIO]';

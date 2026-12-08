@@ -243,6 +243,47 @@ var Processor_ = (function () {
     return saveJob(job.id, { nextAttemptAt: new Date(now() + 30000).toISOString() });
   }
 
+  /** Detik dari penanda waktu di awal baris, mis. "[12:34]" atau "[1:02:03]". -1 bila tidak ada. */
+  function lineSec(line) {
+    var m = /^\s*\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]/.exec(line);
+    if (!m) return -1;
+    return m[3] !== undefined ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) : (+m[1]) * 60 + (+m[2]);
+  }
+
+  function lastTimestampSec(text) {
+    var lines = String(text || '').split('\n');
+    for (var i = lines.length - 1; i >= 0; i--) {
+      var t = lineSec(lines[i]);
+      if (t >= 0) return t;
+    }
+    return -1;
+  }
+
+  /**
+   * Model kadang menulis ulang audio di luar rentang yang diminta (mis. mengulang menit 20
+   * saat diminta menit 30). Buang baris yang penanda waktunya di luar rentang segmen, atau
+   * yang sudah tercakup segmen sebelumnya. Baris tanpa penanda waktu ikut nasib baris sebelumnya.
+   */
+  function cleanSegment(raw, startSec, endSec, prevLastSec) {
+    var lines = String(raw || '').split('\n');
+    var stamps = lines.map(lineSec).filter(function (t) { return t >= 0; });
+    var inRange = stamps.some(function (t) { return t >= startSec - 2 && t <= endSec + 5; });
+    if (startSec > 0 && stamps.length && !inRange && Math.max.apply(null, stamps) <= endSec - startSec + 5) {
+      // Model memakai waktu relatif terhadap awal segmen: geser ke waktu absolut.
+      lines = lines.map(function (line) {
+        var t = lineSec(line);
+        return t < 0 ? line : line.replace(/^\s*\[[\d:]+\]/, '[' + Ai_.mmss(t + startSec) + ']');
+      });
+    }
+    var out = [], keep = true;
+    lines.forEach(function (line) {
+      var t = lineSec(line);
+      if (t >= 0) keep = t >= startSec - 2 && t <= endSec + 5 && t > prevLastSec;
+      if (keep && line.trim()) out.push(line);
+    });
+    return out.join('\n').trim();
+  }
+
   function stageTranscribe(job, meeting, deadline) {
     var seg = Config_.PROCESSING.SEGMENT_SECONDS;
     var est = Util_.toInt(job.estDurationSec, 0);
@@ -258,6 +299,11 @@ var Processor_ = (function () {
       } catch (e) {
         if (e instanceof AiError_ && e.code === 'ai_not_found') return restartUpload(job);
         throw e;
+      }
+      var raw = res.text;
+      res.text = cleanSegment(raw, start, end, lastTimestampSec(text));
+      if (raw && !res.text && !res.ended && !(est > 0 && end >= est)) {
+        throw new AiError_('ai_bad_output', 'Transkrip dari layanan AI tidak sesuai rentang waktu. Sistem akan mencoba lagi otomatis.', true);
       }
       if (res.text) {
         text = text ? text + '\n' + res.text : res.text;
@@ -366,6 +412,37 @@ var Processor_ = (function () {
     return Meetings_.detail(user, meeting.id);
   }
 
+  /**
+   * Proses ulang meeting yang sudah selesai atau gagal dari awal (unggah ulang ke AI, transkrip,
+   * ringkasan, DOCX). Hanya dari editor (lihat reprocessMeeting di Setup). Ditolak bila hasil
+   * sudah diedit manusia, agar suntingan tidak tertimpa.
+   */
+  function reprocess(meetingId) {
+    var meeting = Db_.findById('Meetings', meetingId);
+    if (!meeting) throw new AppError_('not_found', 'Meeting ' + meetingId + ' tidak ditemukan.');
+    var S = Config_.MEETING_STATUS;
+    if (meeting.status !== S.COMPLETED && meeting.status !== S.FAILED) {
+      throw new AppError_('busy', 'Meeting ini sedang menunggu atau diproses.');
+    }
+    var current = meeting.resultFileId ? Results_.load(meeting) : null;
+    if (current && current.source !== 'ai') {
+      throw new AppError_('edited', 'Hasil meeting ini sudah diedit oleh ' + (current.updatedBy || 'pengguna') + '. Proses ulang dibatalkan agar suntingan tidak hilang.');
+    }
+    Db_.withLock(function () {
+      var t = Util_.nowIso();
+      var job = Db_.findWhere('ProcessingQueue', function (q) { return q.meetingId === meeting.id; }).sort(byCreated).pop();
+      var reset = { status: Config_.QUEUE_STATUS.PENDING, workerId: '', errorMessage: '', nextAttemptAt: '', stageAttempts: '0',
+        stage: 'upload', uploadUrl: '', uploadOffset: '0', aiFileName: '', aiFileUri: '', segmentIndex: '0', estDurationSec: '',
+        updatedAt: t, lastUpdateAt: t };
+      if (job) Db_.update('ProcessingQueue', job.id, reset);
+      else Db_.insert('ProcessingQueue', Object.assign({ id: Util_.uuid(), meetingId: meeting.id, attempts: '0', claimedAt: '', createdAt: t }, reset));
+      Db_.update('Meetings', meeting.id, { status: S.QUEUED, errorMessage: '', progressText: 'Menunggu giliran diproses ulang', progressPercent: '0', updatedAt: t });
+    });
+    Log_.write({ action: 'meeting.reprocess', username: 'pemilik-script', targetType: 'meeting', targetId: meeting.id });
+    kick();
+    return meeting.id;
+  }
+
   /** Status untuk dashboard: berdasarkan konfigurasi dan waktu pemeriksaan antrean yang benar-benar tercatat. */
   function status() {
     var configured = Ai_.isConfigured();
@@ -384,5 +461,5 @@ var Processor_ = (function () {
     };
   }
 
-  return { run: run, kick: kick, retry: retry, status: status, installRecurring: installRecurring, hasRecurringTrigger: hasRecurringTrigger, STAGES: STAGES };
+  return { run: run, kick: kick, retry: retry, status: status, installRecurring: installRecurring, hasRecurringTrigger: hasRecurringTrigger, cleanSegment: cleanSegment, reprocess: reprocess, STAGES: STAGES };
 })();

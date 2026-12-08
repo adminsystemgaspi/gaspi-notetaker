@@ -46,6 +46,31 @@ function installAutoProcessing() {
   return { ok: true, message: message };
 }
 
+/**
+ * Proses ulang satu meeting yang sudah selesai atau gagal. Isi Script Property
+ * REPROCESS_MEETING_ID dengan ID meeting (mis. MTG-20261207-B7C00F), lalu jalankan.
+ * Property dihapus setelah dipakai. Ditolak bila hasilnya sudah diedit pengguna.
+ */
+function reprocessMeeting() {
+  var props = PropertiesService.getScriptProperties();
+  var id = String(props.getProperty('REPROCESS_MEETING_ID') || '').trim();
+  if (!id) {
+    var none = 'Isi Script Property REPROCESS_MEETING_ID dengan ID meeting terlebih dahulu.';
+    console.log(none);
+    return { ok: false, message: none };
+  }
+  props.deleteProperty('REPROCESS_MEETING_ID');
+  try {
+    Processor_.reprocess(id);
+    var msg = 'Meeting ' + id + ' masuk antrean untuk diproses ulang.';
+    console.log(msg);
+    return { ok: true, message: msg };
+  } catch (e) {
+    console.log('Gagal: ' + e.message);
+    return { ok: false, message: e.message };
+  }
+}
+
 /** Cek API key Gemini dan model yang dipakai, tanpa memproses rekaman. */
 function checkAiConnection() {
   try {

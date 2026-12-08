@@ -259,6 +259,10 @@ Kenapa aman walau fungsi ini bisa dipanggil dari browser: fungsi hanya membaca u
 
 Cara kerja di belakang layar (pengguna tidak perlu tahu): rekaman dikirim bertahap ke Gemini, ditranskrip per 10 menit, diringkas, lalu DOCX dibuat dari template aktif. Setiap tahap disimpan, jadi proses bisa berlanjut di eksekusi berikutnya. Gangguan sementara (kuota, jaringan) dicoba ulang otomatis sampai 5 kali. Kegagalan permanen ditampilkan dengan alasannya, dan pemilik meeting bisa menekan **Coba lagi**.
 
+**Proses ulang satu meeting** (mis. setelah perbaikan sistem): isi Script Property `REPROCESS_MEETING_ID` dengan ID meeting, lalu jalankan fungsi **reprocessMeeting** (file `Setup`). Property dihapus otomatis setelah dipakai. Meeting yang hasilnya sudah diedit pengguna tidak diproses ulang, agar suntingan tidak hilang.
+
+Transkrip per segmen diperiksa terhadap penanda waktunya. Baris yang berada di luar rentang segmen atau mengulang segmen sebelumnya dibuang; bila satu segmen seluruhnya salah rentang, segmen itu diminta ulang otomatis.
+
 ## 7b. Template DOCX
 
 Template diisi langsung di dalam file DOCX tanpa konversi, jadi logo, font, ukuran teks, header, dan tata letak tidak berubah. Tulis placeholder berikut di template (persis, dengan kurung kurawal ganda):
