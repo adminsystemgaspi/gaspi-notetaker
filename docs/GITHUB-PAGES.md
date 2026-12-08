@@ -7,7 +7,7 @@
 | Frontend statis (build dari file client yang sama dengan Apps Script) | **Siap**, diuji lokal dari origin berbeda: login, unggah, proses, kelola template, pilih template, unduh DOCX |
 | API backend untuk frontend di luar Apps Script (`doPost`) | **Siap di kode** dan sudah ter-deploy |
 | URL API production | Tersimpan di `web.config.json` (bukan rahasia) |
-| Workflow deploy GitHub Pages | **Siap**: jalan otomatis setiap ada perubahan frontend di `main`, atau manual |
+| Workflow deploy GitHub Pages | **Siap**: setiap perubahan frontend di `main` dibangun, dites, lalu diterbitkan ke branch `gh-pages` |
 | GitHub Pages di repository | **Perlu diaktifkan pemilik** (langkah 2) |
 | Akses deployment Web App | **Perlu keputusan pemilik**: sekarang "Only myself"; GitHub Pages butuh "Anyone" (langkah 1) |
 
@@ -88,8 +88,8 @@ Tidak ada secret di frontend maupun repository. `config.js` hanya berisi URL pub
 ## Langkah aktivasi (sekali saja, oleh pemilik)
 
 1. **Ubah akses deployment** Web App: Deploy > Manage deployments > edit (ikon pensil) > Who has access: **Anyone** > Deploy. Tanpa ini, browser di GitHub Pages diarahkan ke halaman login Google dan setiap panggilan API gagal. Setelah diubah, halaman login aplikasi bisa dibuka siapa pun yang tahu URL-nya; data tetap dilindungi login aplikasi (akun, kata sandi, batas percobaan, peran). Web App tetap berjalan sebagai akun pemilik ("Execute as: Me").
-2. **Aktifkan GitHub Pages**: repository > Settings > Pages > Build and deployment > Source: **GitHub Actions**.
-3. **Jalankan workflow** sekali: Actions > "Deploy frontend ke GitHub Pages" > Run workflow. Berikutnya workflow berjalan otomatis setiap ada perubahan frontend di `main`. Workflow menjalankan semua tes, membangun `web/`, memastikan tidak ada secret atau localhost, lalu menerbitkannya.
+2. **Aktifkan GitHub Pages**: repository > Settings > Pages > Build and deployment > Source: **Deploy from a branch**, Branch: **gh-pages**, folder **/ (root)** > Save. Jangan pilih branch `main`: isinya kode sumber, sehingga yang tampil hanya README.
+3. Branch `gh-pages` diperbarui otomatis oleh workflow setiap ada perubahan frontend di `main` (atau manual: Actions > "Deploy frontend ke GitHub Pages" > Run workflow). Workflow menjalankan semua tes, membangun `web/`, memastikan tidak ada secret atau localhost, lalu meng-commit hasilnya ke `gh-pages`. Branch itu hanya berisi hasil build; jangan diedit manual.
 4. **Uji** https://adminsystemgaspi.github.io/gaspi-notetaker/ : masuk, unggah rekaman pendek, tunggu selesai, unduh MoM dengan beberapa template, buka di Word.
 
 Alamat Web App Apps Script tetap berfungsi, jadi kedua alamat bisa dipakai bersamaan.

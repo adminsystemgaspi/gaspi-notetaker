@@ -1,6 +1,7 @@
-# Deploy frontend ke GitHub Pages setiap ada perubahan frontend di main (atau manual lewat
-# Actions > Run workflow). Backend tetap Google Apps Script; URL-nya di web.config.json.
-# Syarat sekali saja: Settings > Pages > Source = "GitHub Actions". Lihat docs/GITHUB-PAGES.md.
+# Bangun frontend dan terbitkan ke branch gh-pages setiap ada perubahan frontend di main
+# (atau manual lewat Actions > Run workflow). Backend tetap Google Apps Script; URL-nya di web.config.json.
+# Pengaturan GitHub Pages: Settings > Pages > Source "Deploy from a branch", Branch "gh-pages", folder "/ (root)".
+# Lihat docs/GITHUB-PAGES.md.
 name: Deploy frontend ke GitHub Pages
 
 on:
@@ -14,16 +15,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  build:
+  build-and-publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,17 +39,18 @@ jobs:
       - name: Pastikan tidak ada secret atau localhost di hasil build
         run: |
           ! grep -RInE 'AIza[0-9A-Za-z_-]{20,}|GEMINI_API_KEY *[:=] *["'"'"'][^"'"'"']+|localhost|127\.0\.0\.1' web/
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: web
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Terbitkan ke branch gh-pages
+        run: |
+          set -e
+          SRC_SHA=$(git rev-parse --short HEAD)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin gh-pages || true
+          git worktree add -B gh-pages /tmp/gh-pages origin/gh-pages 2>/dev/null || git worktree add --orphan -b gh-pages /tmp/gh-pages
+          cd /tmp/gh-pages
+          git rm -rq --ignore-unmatch .
+          cp -a "$GITHUB_WORKSPACE/web/." .
+          git add -A
+          if git diff --cached --quiet; then echo "Tidak ada perubahan frontend."; exit 0; fi
+          git commit -m "Frontend GitHub Pages (build dari $SRC_SHA)"
+          git push origin gh-pages
