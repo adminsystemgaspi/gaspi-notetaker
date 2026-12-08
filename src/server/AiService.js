@@ -200,48 +200,126 @@ var Ai_ = (function () {
     return { text: text, ended: ended };
   }
 
-  var SUMMARY_SCHEMA = {
+  var STR = { type: 'STRING' };
+  function obj(props) {
+    var p = {};
+    props.forEach(function (k) { p[k] = STR; });
+    return { type: 'OBJECT', properties: p, required: props };
+  }
+  function arr(items) { return { type: 'ARRAY', items: items }; }
+
+  /** Bagian 1: gambaran meeting dan pembahasan (Activity / Development). */
+  var OVERVIEW_SCHEMA = {
     type: 'OBJECT',
     properties: {
-      ringkasan: { type: 'STRING' },
-      poinPenting: { type: 'ARRAY', items: { type: 'STRING' } },
-      keputusan: { type: 'ARRAY', items: { type: 'STRING' } },
-      actionItems: {
-        type: 'ARRAY',
-        items: {
-          type: 'OBJECT',
-          properties: { tugas: { type: 'STRING' }, pic: { type: 'STRING' }, deadline: { type: 'STRING' } },
-          required: ['tugas', 'pic', 'deadline']
-        }
-      },
-      peserta: { type: 'ARRAY', items: { type: 'STRING' } },
-      perluKonfirmasi: { type: 'ARRAY', items: { type: 'STRING' } }
+      waktu: STR,
+      tempat: STR,
+      ringkasan: STR,
+      peserta: arr(obj(['nama', 'jabatan'])),
+      activities: arr(obj(['judul', 'uraian', 'pic', 'status', 'remarks']))
     },
-    required: ['ringkasan', 'poinPenting', 'keputusan', 'actionItems', 'peserta', 'perluKonfirmasi']
+    required: ['waktu', 'tempat', 'ringkasan', 'peserta', 'activities']
   };
 
-  /** Ringkasan MoM terstruktur dari transkrip. Tidak boleh mengarang isi yang tidak ada di transkrip. */
-  function summarize(transcript, meta) {
-    var prompt = [
-      'Kamu menyusun notulen rapat (Minutes of Meeting) dalam Bahasa Indonesia dari transkrip di bawah.',
-      'Judul rapat: ' + meta.title + '. Tanggal: ' + meta.meetingDate + '.',
-      'Aturan wajib:',
-      '- Gunakan hanya informasi yang ada di transkrip. Jangan mengarang nama, angka, keputusan, PIC, atau tenggat.',
-      '- Jika PIC atau deadline tidak disebut, isi string kosong.',
-      '- Jika keputusan tidak tegas, jangan masukkan ke "keputusan"; masukkan ke "perluKonfirmasi".',
-      '- "peserta" hanya berisi nama yang jelas disebut. Jika tidak ada, biarkan kosong.',
-      '- "ringkasan" 1 sampai 3 paragraf singkat. Pisahkan paragraf dengan baris kosong.',
-      '- "poinPenting" berisi pokok bahasan utama, satu kalimat per poin.',
+  /** Bagian 2: keputusan, action item, tindak lanjut, lampiran. */
+  var OUTCOME_SCHEMA = {
+    type: 'OBJECT',
+    properties: {
+      keputusan: arr(obj(['judul', 'uraian'])),
+      actionItems: arr(obj(['tugas', 'pic', 'deadline', 'hasil', 'ketergantungan', 'status'])),
+      followUps: arr(STR),
+      appendix: arr(obj(['judul', 'uraian'])),
+      perluKonfirmasi: arr(STR)
+    },
+    required: ['keputusan', 'actionItems', 'followUps', 'appendix', 'perluKonfirmasi']
+  };
+
+  var COMMON_RULES = [
+    'Kamu adalah notulis rapat profesional yang sangat teliti. Kamu menyusun Minutes of Meeting (MoM) dalam Bahasa Indonesia yang baku dan jelas dari transkrip rapat di bawah.',
+    'Pembaca MoM adalah orang yang TIDAK menghadiri rapat; mereka harus bisa memahami apa yang dibahas, apa yang diputuskan, dan siapa mengerjakan apa.',
+    '',
+    'ATURAN KEJUJURAN (wajib):',
+    '- Gunakan hanya informasi yang ada di transkrip. Jangan mengarang nama, jabatan, angka, tanggal, keputusan, PIC, status, atau tenggat.',
+    '- Label "Pembicara 1", "Pembicara 2", dst. bukan nama orang. Jangan pernah menulisnya sebagai PIC atau peserta.',
+    '- Pembicara tidak otomatis menjadi PIC. PIC hanya diisi bila transkrip jelas menyebut siapa yang bertanggung jawab atau menyanggupi.',
+    '- Usulan, pendapat, atau rencana yang belum disepakati jangan ditulis seolah-olah keputusan atau komitmen.',
+    '- Pertahankan nama orang, perusahaan, produk, istilah teknis, angka, satuan, mata uang, dan tanggal persis seperti di transkrip.',
+    '- Bila sebuah nama, angka, atau istilah tidak terdengar jelas di transkrip, tulis apa adanya lalu tambahkan "(perlu dicek)".',
+    '- Field yang informasinya tidak ada di transkrip diisi string kosong "". Sistem akan menampilkannya sebagai "Belum ditentukan" atau "Perlu konfirmasi".',
+    '- Analisis SELURUH transkrip dari awal sampai akhir. Jangan hanya bagian awal. Jangan memangkas detail penting demi membuat hasil lebih pendek.',
+    '- Tulis dengan bahasa profesional, spesifik, dan tidak bertele-tele. Jangan mengulang kalimat yang sama di beberapa bagian.'
+  ];
+
+  function meetingHeader(meta) {
+    return 'Judul rapat: ' + meta.title + '. Tanggal rapat: ' + meta.meetingDate + '.';
+  }
+
+  function runJson(prompt, schema, label) {
+    var out = textOf(generate([{ text: prompt }], {
+      temperature: 0.2, maxOutputTokens: 32768, responseMimeType: 'application/json', responseSchema: schema
+    }));
+    try { return JSON.parse(out.text); } catch (e) {
+      throw new AiError_('ai_bad_output', 'Hasil analisis ' + label + ' dari layanan AI tidak terbaca' +
+        (out.truncated ? ' (terlalu panjang)' : '') + '. Sistem akan mencoba lagi otomatis.', true);
+    }
+  }
+
+  /** Bagian 1: waktu, tempat, ringkasan komprehensif, peserta, dan seluruh pembahasan. */
+  function analyzeOverview(transcript, meta) {
+    var prompt = COMMON_RULES.concat([
+      '',
+      meetingHeader(meta),
+      '',
+      'TUGAS: isi field berikut.',
+      '- "waktu": jam rapat bila disebut (mis. "09.00 - 10.30 WIB"). Kosong bila tidak disebut.',
+      '- "tempat": lokasi atau media rapat bila disebut (mis. ruang rapat, Zoom, Google Meet). Kosong bila tidak disebut.',
+      '- "ringkasan": ringkasan komprehensif beberapa paragraf (pisahkan paragraf dengan satu baris kosong).',
+      '  Paragraf pertama: konteks dan tujuan rapat serta daftar topik utama.',
+      '  Lalu satu paragraf per topik utama: latar belakang, kondisi/situasi yang disampaikan, pendapat dan masukan penting, kendala, alternatif solusi yang dibahas, dan kesimpulan topik itu.',
+      '  Panjang ringkasan mengikuti isi rapat. Rapat yang membahas banyak topik harus menghasilkan ringkasan yang mencakup semua topik.',
+      '- "peserta": orang yang jelas disebut namanya sebagai peserta atau ikut berbicara. "jabatan" diisi hanya bila disebut (mis. jabatan, divisi, atau perusahaan). Jangan menduplikasi orang yang sama.',
+      '- "activities": daftar pembahasan / pekerjaan untuk tabel "Activity / Development". Ini bagian terpenting.',
+      '  * Satu baris untuk setiap pokok bahasan, proyek, pekerjaan, atau isu yang BERBEDA. Jangan menggabungkan beberapa pembahasan berbeda menjadi satu baris umum. Tidak ada batas jumlah baris; rapat panjang biasanya menghasilkan belasan hingga puluhan baris.',
+      '  * Urutkan sesuai urutan pembahasan di rapat.',
+      '  * "judul": nama pokok bahasan singkat dan spesifik (2 sampai 8 kata), mis. "Sewa isotank T75".',
+      '  * "uraian": 2 sampai 5 kalimat: apa yang dibahas atau dikerjakan; kondisi atau progres saat ini (sertakan angka, nama vendor, dokumen, tanggal); permasalahan atau kebutuhan yang ditemukan; tindak lanjut yang diperlukan bila ada.',
+      '  * "pic": orang/tim yang bertanggung jawab atas pokok bahasan ini, hanya bila disebut jelas. Bila lebih dari satu, pisahkan dengan koma.',
+      '  * "status": salah satu dari "Done", "On Progress", "Pending", "Planned", hanya bila kondisinya jelas dari transkrip. Selain itu kosong.',
+      '  * "remarks": deadline, tanggal target, ketergantungan, atau catatan penting singkat. Kosong bila tidak ada.',
       '',
       'TRANSKRIP:',
       transcript
-    ].join('\n');
-    var out = textOf(generate([{ text: prompt }], { temperature: 0.2, responseMimeType: 'application/json', responseSchema: SUMMARY_SCHEMA }));
-    var data;
-    try { data = JSON.parse(out.text); } catch (e) {
-      throw new AiError_('ai_bad_output', 'Hasil ringkasan dari layanan AI tidak terbaca. Sistem akan mencoba lagi otomatis.', true);
-    }
-    return Results_.normalize(data);
+    ]).join('\n');
+    return runJson(prompt, OVERVIEW_SCHEMA, 'pembahasan');
+  }
+
+  /** Bagian 2: keputusan, action item, follow-up, appendix, hal yang perlu dikonfirmasi. */
+  function analyzeOutcomes(transcript, meta, activityTitles) {
+    var prompt = COMMON_RULES.concat([
+      '',
+      meetingHeader(meta),
+      activityTitles && activityTitles.length ? 'Pokok bahasan yang sudah dicatat (sebagai acuan, jangan ditulis ulang): ' + activityTitles.join('; ') + '.' : '',
+      '',
+      'TUGAS: isi field berikut.',
+      '- "keputusan": SEMUA keputusan yang benar-benar disepakati atau ditetapkan dalam rapat. Tidak ada batas jumlah.',
+      '  * "judul": inti keputusan dalam satu frasa singkat.',
+      '  * "uraian": apa yang diputuskan, konteks atau alasannya, dan implikasi atau konsekuensinya bila disebut.',
+      '  * Usulan, opini, atau hal yang masih akan dibahas BUKAN keputusan; masukkan ke "followUps" atau "perluKonfirmasi".',
+      '- "actionItems": SEMUA pekerjaan atau komitmen yang harus dilakukan setelah rapat. Tidak ada batas jumlah.',
+      '  * "tugas": kalimat spesifik dan lengkap: siapa melakukan apa, kepada/dengan siapa, tentang apa, dan untuk tujuan apa. Hindari kalimat umum seperti "melakukan koordinasi lebih lanjut" atau "follow-up vendor" bila transkrip menjelaskan isinya.',
+      '  * "pic": penanggung jawab, hanya bila disebut atau jelas menyanggupi.',
+      '  * "deadline": target waktu persis seperti disebut (mis. "12 Desember 2026", "minggu depan", "sebelum rapat berikutnya"). Kosong bila tidak disebut.',
+      '  * "hasil": hasil atau keluaran yang diharapkan, bila disebut atau jelas dari konteks.',
+      '  * "ketergantungan": pekerjaan, persetujuan, atau pihak lain yang ditunggu, bila ada.',
+      '  * "status": "Belum mulai", "On Progress", atau "Menunggu konfirmasi" bila jelas; selain itu kosong.',
+      '- "followUps": agenda tindak lanjut selain action item: hal yang masih menunggu persetujuan atau konfirmasi, pihak yang perlu memberi respons, koordinasi yang harus terjadi, dan agenda untuk rapat berikutnya (termasuk jadwal rapat berikutnya bila disebut). Satu kalimat spesifik per butir.',
+      '- "appendix": informasi pendukung yang perlu didokumentasikan tetapi bukan keputusan utama: data dan angka penting (harga, volume, kapasitas), referensi dokumen, regulasi, catatan teknis, dan informasi tambahan dari peserta. "judul" singkat, "uraian" berisi detailnya.',
+      '- "perluKonfirmasi": hal yang tidak jelas atau ambigu dan perlu dicek ulang: bagian audio yang tidak jelas, PIC atau tenggat yang tidak pasti, angka yang diragukan, atau keputusan yang belum tegas. Satu kalimat spesifik per butir.',
+      '',
+      'TRANSKRIP:',
+      transcript
+    ]).join('\n');
+    return runJson(prompt, OUTCOME_SCHEMA, 'keputusan dan tindak lanjut');
   }
 
   /** Untuk fungsi cek koneksi di editor: daftar model yang bisa generateContent. */
@@ -263,7 +341,8 @@ var Ai_ = (function () {
     deleteFile: deleteFile,
     estimateDurationSec: estimateDurationSec,
     transcribeSegment: transcribeSegment,
-    summarize: summarize,
+    analyzeOverview: analyzeOverview,
+    analyzeOutcomes: analyzeOutcomes,
     listModels: listModels,
     mmss: mmss
   };

@@ -108,26 +108,30 @@
     function listToText(list) { return (list || []).join('\n'); }
     function textToList(text) { return String(text || '').split('\n').map(function (s) { return s.trim(); }).filter(Boolean); }
 
-    function actionTable(items) {
+    /**
+     * Tabel isian yang bisa ditambah/hapus barisnya. columns: [{ key, label, long, max, placeholder, width }].
+     * Kolom "long" memakai textarea (uraian panjang). Tidak ada batas jumlah baris.
+     */
+    function rowTable(columns, items, addLabel) {
       var tbody = el('tbody');
-      function addRow(a) {
-        a = a || { tugas: '', pic: '', deadline: '' };
+      function addRow(item) {
+        item = item || {};
         var remove = el('button', { class: 'btn btn--ghost btn--sm', type: 'button', 'aria-label': 'Hapus baris' }, 'Hapus');
-        var tr = el('tr', {}, [
-          el('td', {}, el('input', { class: 'input', 'aria-label': 'Tugas', value: a.tugas, maxlength: 1000, 'data-k': 'tugas' })),
-          el('td', {}, el('input', { class: 'input', 'aria-label': 'PIC', value: a.pic, maxlength: 200, placeholder: 'Perlu dikonfirmasi', 'data-k': 'pic' })),
-          el('td', {}, el('input', { class: 'input', 'aria-label': 'Deadline', value: a.deadline, maxlength: 100, placeholder: 'Perlu dikonfirmasi', 'data-k': 'deadline' })),
-          el('td', { class: 'right' }, remove)
-        ]);
+        var tds = columns.map(function (c) {
+          var attrs = { class: c.long ? 'textarea textarea--cell' : 'input', 'aria-label': c.label, maxlength: c.max || 1000, placeholder: c.placeholder || '', 'data-k': c.key };
+          var input = c.long ? el('textarea', Object.assign(attrs, { rows: 3 }), item[c.key] || '') : el('input', Object.assign(attrs, { value: item[c.key] || '' }));
+          return el('td', c.width ? { style: 'width:' + c.width } : {}, input);
+        });
+        var tr = el('tr', {}, tds.concat([el('td', { class: 'right' }, remove)]));
         remove.addEventListener('click', function () { tr.remove(); });
         tbody.appendChild(tr);
       }
-      (items.length ? items : []).forEach(addRow);
-      var add = el('button', { class: 'btn btn--sm', type: 'button' }, 'Tambah action item');
+      (items || []).forEach(addRow);
+      var add = el('button', { class: 'btn btn--sm', type: 'button' }, addLabel);
       add.addEventListener('click', function () { addRow(); });
       var wrap = el('div', {}, [
         el('div', { class: 'table-wrap' }, el('table', { class: 'table table--edit' }, [
-          el('thead', {}, el('tr', {}, ['Tugas', 'PIC', 'Deadline', ''].map(function (h) { return el('th', { scope: 'col' }, h); }))),
+          el('thead', {}, el('tr', {}, columns.map(function (c) { return el('th', { scope: 'col' }, c.label); }).concat([el('th', { scope: 'col' }, '')]))),
           tbody
         ])),
         el('div', { style: 'margin-top:12px' }, add)
@@ -135,51 +139,85 @@
       wrap.read = function () {
         return Array.prototype.map.call(tbody.querySelectorAll('tr'), function (tr) {
           var o = {};
-          tr.querySelectorAll('input').forEach(function (i) { o[i.getAttribute('data-k')] = i.value; });
+          tr.querySelectorAll('[data-k]').forEach(function (i) { o[i.getAttribute('data-k')] = i.value; });
           return o;
         });
       };
       return wrap;
     }
 
+    function tableField(label, table, hint) {
+      return el('div', { class: 'field' }, [el('label', {}, label), table].concat(hint ? [el('span', { class: 'hint' }, hint)] : []));
+    }
+
     function resultEditor(container, m, data) {
       var r = data.result;
       var errorBox = el('div', { class: 'form-error', role: 'alert', hidden: true });
       var fields = {
-        ringkasan: el('textarea', { class: 'textarea', id: 'r-ringkasan', rows: 6 }, r.ringkasan),
-        peserta: el('textarea', { class: 'textarea', id: 'r-peserta', rows: 3 }, listToText(r.peserta)),
-        poinPenting: el('textarea', { class: 'textarea', id: 'r-poin', rows: 5 }, listToText(r.poinPenting)),
-        keputusan: el('textarea', { class: 'textarea', id: 'r-keputusan', rows: 4 }, listToText(r.keputusan)),
-        perluKonfirmasi: el('textarea', { class: 'textarea', id: 'r-konfirmasi', rows: 3 }, listToText(r.perluKonfirmasi))
+        waktu: el('input', { class: 'input', id: 'r-waktu', maxlength: 200, value: r.waktu || '', placeholder: 'Perlu dikonfirmasi' }),
+        tempat: el('input', { class: 'input', id: 'r-tempat', maxlength: 300, value: r.tempat || '', placeholder: 'Perlu dikonfirmasi' }),
+        ringkasan: el('textarea', { class: 'textarea', id: 'r-ringkasan', rows: 10 }, r.ringkasan),
+        followUps: el('textarea', { class: 'textarea', id: 'r-followups', rows: 5 }, listToText(r.followUps)),
+        perluKonfirmasi: el('textarea', { class: 'textarea', id: 'r-konfirmasi', rows: 4 }, listToText(r.perluKonfirmasi))
       };
-      var actions = actionTable(r.actionItems || []);
-      var save = el('button', { class: 'btn', type: 'submit' }, 'Simpan perubahan');
+      var TBD = 'Belum ditentukan', TC = 'Perlu dikonfirmasi';
+      var tables = {
+        peserta: rowTable([
+          { key: 'nama', label: 'Nama', max: 200 },
+          { key: 'jabatan', label: 'Jabatan', max: 200, placeholder: 'Kosongkan bila tidak disebut' }
+        ], r.peserta, 'Tambah peserta'),
+        activities: rowTable([
+          { key: 'judul', label: 'Pokok bahasan', long: true, max: 300, width: '17%' },
+          { key: 'uraian', label: 'Uraian', long: true, max: 3000, width: '35%' },
+          { key: 'pic', label: 'PIC', long: true, max: 300, placeholder: TBD, width: '14%' },
+          { key: 'status', label: 'DOC', long: true, max: 100, placeholder: TC, width: '13%' },
+          { key: 'remarks', label: 'Remarks', long: true, max: 1000, placeholder: '-', width: '15%' }
+        ], r.activities, 'Tambah pembahasan'),
+        keputusan: rowTable([
+          { key: 'judul', label: 'Keputusan', max: 300, width: '30%' },
+          { key: 'uraian', label: 'Konteks, alasan, dan implikasi', long: true, max: 3000 }
+        ], r.keputusan, 'Tambah keputusan'),
+        actionItems: rowTable([
+          { key: 'tugas', label: 'Tugas', long: true, max: 3000, width: '32%' },
+          { key: 'pic', label: 'PIC', long: true, max: 300, placeholder: TBD, width: '14%' },
+          { key: 'deadline', label: 'Target', long: true, max: 200, placeholder: TC, width: '14%' },
+          { key: 'hasil', label: 'Hasil yang diharapkan', long: true, max: 1000, width: '18%' },
+          { key: 'ketergantungan', label: 'Ketergantungan', long: true, max: 1000, width: '16%' }
+        ], r.actionItems, 'Tambah action item'),
+        appendix: rowTable([
+          { key: 'judul', label: 'Judul', max: 300, width: '30%' },
+          { key: 'uraian', label: 'Isi', long: true, max: 3000 }
+        ], r.appendix, 'Tambah lampiran')
+      };
+      var save = el('button', { class: 'btn', type: 'submit' }, 'Simpan dan buat ulang DOCX');
       var form = el('form', { class: 'result', novalidate: true }, [
         el('div', { class: 'section-head' }, [el('h2', {}, 'Hasil meeting'), el('span', { class: 'muted' },
           data.resultSource === 'edited' ? 'Diedit ' + App.fmt.relative(data.resultUpdatedAt) : 'Dibuat otomatis. Periksa sebelum dibagikan.')]),
         errorBox,
-        App.field('Ringkasan', fields.ringkasan),
-        App.field('Peserta', fields.peserta, 'Satu nama per baris. Hanya nama yang disebut di rekaman.'),
-        App.field('Poin penting', fields.poinPenting, 'Satu poin per baris.'),
-        App.field('Keputusan', fields.keputusan, 'Satu keputusan per baris.'),
-        el('div', { class: 'field' }, [el('label', {}, 'Action items'), actions,
-          el('span', { class: 'hint' }, 'PIC dan deadline yang kosong tertulis "Perlu dikonfirmasi" di dokumen.')]),
-        App.field('Perlu dikonfirmasi', fields.perluKonfirmasi, 'Hal yang belum jelas dari rekaman.'),
+        el('div', { class: 'grid-2' }, [App.field('Waktu', fields.waktu), App.field('Tempat', fields.tempat)]),
+        App.field('Ringkasan', fields.ringkasan, 'Pisahkan paragraf dengan satu baris kosong.'),
+        tableField('Peserta', tables.peserta, 'Hanya nama yang disebut di rekaman.'),
+        tableField('Activity / Development', tables.activities, 'Satu baris per pokok bahasan. Kolom kosong tertulis "' + TBD + '" atau "' + TC + '" di dokumen.'),
+        tableField('Key Decisions', tables.keputusan, 'Hanya keputusan yang benar-benar disepakati. Pisahkan baris uraian dengan Enter.'),
+        tableField('Action items', tables.actionItems, 'Masuk ke bagian Follow-ups di dokumen, lengkap dengan PIC dan target.'),
+        App.field('Follow-ups lain', fields.followUps, 'Agenda tindak lanjut, hal yang menunggu persetujuan, dan agenda rapat berikutnya. Satu butir per baris.'),
+        tableField('Appendix', tables.appendix, 'Data, angka, referensi, dan catatan pendukung.'),
+        App.field('Perlu dikonfirmasi', fields.perluKonfirmasi, 'Hal yang belum jelas dari rekaman. Satu butir per baris; tampil di Appendix.'),
         el('div', { class: 'actions' }, [save])
       ]);
       form.addEventListener('submit', function (e) {
         e.preventDefault();
         App.formError(errorBox, null);
         var payload = {
+          waktu: fields.waktu.value,
+          tempat: fields.tempat.value,
           ringkasan: fields.ringkasan.value,
-          peserta: textToList(fields.peserta.value),
-          poinPenting: textToList(fields.poinPenting.value),
-          keputusan: textToList(fields.keputusan.value),
-          perluKonfirmasi: textToList(fields.perluKonfirmasi.value),
-          actionItems: actions.read()
+          followUps: textToList(fields.followUps.value),
+          perluKonfirmasi: textToList(fields.perluKonfirmasi.value)
         };
+        Object.keys(tables).forEach(function (k) { payload[k] = tables[k].read(); });
         App.busy(save, App.api('meetings.saveResult', { meetingId: m.id, result: payload }))
-          .then(function () { App.toast('Perubahan disimpan. Dokumen MoM sudah diperbarui.'); })
+          .then(function () { App.toast('Perubahan disimpan. Dokumen MoM sudah dibuat ulang.'); })
           .catch(function (err) { App.formError(errorBox, err); });
       });
       container.appendChild(form);

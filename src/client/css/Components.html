@@ -194,6 +194,10 @@
   .result .section-head { flex-wrap: wrap; }
   .table--edit td { padding: var(--s2) var(--s2) var(--s2) 0; vertical-align: middle; }
   .table--edit .input { min-height: 40px; }
+  .table--edit td { vertical-align: top; }
+  .table--edit .textarea--cell { min-height: 72px; }
+  .result .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s4); }
+  @media (max-width: 640px) { .result .grid-2 { grid-template-columns: 1fr; } }
   .transcript summary { cursor: pointer; font-weight: 600; font-size: var(--text-lg); line-height: var(--lh-heading); padding: var(--s2) 0; }
   .transcript__text {
     margin: var(--s3) 0 0; padding: var(--s4); max-height: 480px; overflow: auto;

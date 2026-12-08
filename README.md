@@ -265,16 +265,39 @@ Transkrip per segmen diperiksa terhadap penanda waktunya. Baris yang berada di l
 
 ## 7b. Template DOCX
 
-Template diisi langsung di dalam file DOCX tanpa konversi, jadi logo, font, ukuran teks, header, dan tata letak tidak berubah. Tulis placeholder berikut di template (persis, dengan kurung kurawal ganda):
+Template diisi langsung di dalam file DOCX tanpa konversi ke Google Docs. Logo, font, ukuran teks, warna, border, margin, header, footer (termasuk nomor halaman), dan tata letak tidak berubah. File template asli hanya dibaca; setiap meeting menghasilkan file DOCX baru di folder Generated MoM. Ada tiga cara pengisian, dipilih otomatis.
+
+**A. Template berbentuk contoh MoM (seperti "Template MOM GTI").** Tidak perlu placeholder. Bagian dikenali dari strukturnya:
+
+| Di template | Diisi dengan |
+|---|---|
+| Teks `[JUDUL ...]` | Judul meeting |
+| `Date :` lalu teks `tanggal`, `Time : ...`, `Venue : ...` | Tanggal meeting, waktu dan tempat dari rekaman (atau **Perlu dikonfirmasi**) |
+| Sel berisi `Nama` dan `[Jabatan]` | Peserta, 4 per baris; baris ditambah bila peserta lebih banyak |
+| Tabel dengan header `No`, `Activity / Development`, `PIC`, `DOC`, `Remarks` | Satu baris per pokok bahasan. Baris contoh pertama dipakai sebagai cetakan format; jumlah baris mengikuti isi meeting, tidak dibatasi 12 |
+| Judul bagian `Key Decisions` | Semua keputusan: judul tebal, uraian di sub-butir |
+| Judul bagian `Follow-ups` | Semua action item (dengan PIC, Target, hasil yang diharapkan) lalu tindak lanjut lain |
+| Judul bagian `Appendix` | Data pendukung dan daftar hal yang perlu dikonfirmasi |
+
+Isi contoh di template ("Poin: isi.", "Nama PIC", dan sebagainya) dibuang dan diganti data. Baris tabel diberi pengaturan agar tidak terpotong di tengah saat pindah halaman.
+
+**B. Template ber-placeholder.** Tulis placeholder persis, dengan kurung kurawal ganda:
 
 | Placeholder | Isi |
 |---|---|
 | `{{JUDUL_DOKUMEN}}` | Judul dokumen dari pengaturan template |
-| `{{JUDUL_MEETING}}`, `{{TANGGAL}}`, `{{WAKTU_UNGGAH}}`, `{{PENGUNGGAH}}`, `{{MEETING_ID}}` | Informasi meeting |
-| `{{PESERTA}}`, `{{RINGKASAN}}`, `{{POIN_PENTING}}`, `{{KEPUTUSAN}}`, `{{PERLU_KONFIRMASI}}`, `{{ACTION_ITEMS}}` | Daftar. Letakkan sendirian di satu paragraf (boleh bullet atau numbering): paragraf digandakan per butir dengan format yang sama |
-| `{{AI_NO}}`, `{{AI_TUGAS}}`, `{{AI_PIC}}`, `{{AI_DEADLINE}}` | Di satu baris tabel: baris itu digandakan per action item |
+| `{{JUDUL_MEETING}}`, `{{TANGGAL}}`, `{{WAKTU}}`, `{{TEMPAT}}`, `{{WAKTU_UNGGAH}}`, `{{PENGUNGGAH}}`, `{{MEETING_ID}}` | Informasi meeting |
+| `{{PESERTA}}`, `{{RINGKASAN}}`, `{{ACTIVITIES}}`, `{{KEPUTUSAN}}`, `{{ACTION_ITEMS}}`, `{{FOLLOW_UPS}}`, `{{APPENDIX}}`, `{{PERLU_KONFIRMASI}}` | Daftar. Letakkan sendirian di satu paragraf (boleh bullet atau numbering): paragraf digandakan per butir dengan format yang sama. `{{POIN_PENTING}}` lama tetap berfungsi (= `{{ACTIVITIES}}`) |
+| `{{ACT_NO}}`, `{{ACT_JUDUL}}`, `{{ACT_URAIAN}}`, `{{ACT_PIC}}`, `{{ACT_STATUS}}`, `{{ACT_REMARKS}}` | Di satu baris tabel: baris digandakan per pokok bahasan |
+| `{{AI_NO}}`, `{{AI_TUGAS}}`, `{{AI_PIC}}`, `{{AI_DEADLINE}}`, `{{AI_HASIL}}` | Di satu baris tabel: baris digandakan per action item |
 
-PIC atau deadline yang tidak disebut di rekaman ditulis **Perlu dikonfirmasi**, tidak dikarang. Template tanpa placeholder tetap bisa dipakai: isi MoM ditambahkan di akhir dokumen. Bila belum ada template aktif, dipakai template bawaan sederhana.
+**C. Template lain.** Isi MoM ditambahkan di akhir dokumen. Bila belum ada template aktif, dipakai template bawaan sederhana.
+
+PIC yang tidak disebut di rekaman ditulis **Belum ditentukan**; status, tenggat, waktu, dan tempat yang tidak disebut ditulis **Perlu dikonfirmasi**. Tidak ada yang dikarang.
+
+**Memeriksa template.** Di editor Apps Script jalankan fungsi **checkTemplate** (file `Setup`). Log menampilkan file ID, tipe file di Drive, ukuran, tanda tangan file, isi paket DOCX, mode pengisian yang akan dipakai, dan hasil uji pengisian. Fungsi ini tidak mengubah apa pun.
+
+**Isi hasil AI.** Analisis dilakukan dalam dua tahap atas seluruh transkrip: (1) waktu, tempat, ringkasan komprehensif per topik, peserta dengan jabatan, dan daftar Activity / Development; (2) keputusan dengan konteks dan implikasi, action item spesifik (PIC, target, hasil, ketergantungan), follow-up, appendix, dan hal yang perlu dikonfirmasi. Semua hasil tampil di halaman meeting dan bisa diedit; **Simpan dan buat ulang DOCX** membuat dokumen baru dari hasil yang sudah direvisi.
 
 ## 8. Menguji login dan role
 

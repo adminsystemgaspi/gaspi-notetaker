@@ -53,6 +53,7 @@ function createMock(options = {}) {
   }
   File.prototype.getId = function () { return this.id; };
   File.prototype.getName = function () { return this.name; };
+  File.prototype.getMimeType = function () { return this.blob ? this.blob._type : ''; };
   File.prototype.getSize = function () { return this.blob ? this.blob._bytes.length : 0; };
   File.prototype.getBlob = function () { return new Blob(this.blob._bytes, this.blob._type, this.name); };
   File.prototype.setTrashed = function (t) { this.trashed = !!t; return this; };
@@ -201,7 +202,13 @@ function createMock(options = {}) {
     },
     sleep: (ms) => { clock.offsetMs += ms; },
     zip: (blobs, name) => new Blob(zipLib.zip(blobs.map((b) => ({ name: b.getName(), data: toBuffer(b._bytes) }))), 'application/zip', name || 'archive.zip'),
-    unzip: (blob) => zipLib.unzip(toBuffer(blob._bytes)).map((e) => new Blob(e.data, 'application/octet-stream', e.name))
+    // Seperti Apps Script: hanya blob bertipe ZIP yang bisa di-unzip (file DOCX dari Drive ditolak).
+    unzip: (blob) => {
+      if (!/^application\/(x-)?zip$/.test(blob.getContentType ? blob.getContentType() : blob._type)) {
+        throw new Error('Invalid argument: blob');
+      }
+      return zipLib.unzip(toBuffer(blob._bytes)).map((e) => new Blob(e.data, 'application/octet-stream', e.name));
+    }
   };
 
   // ---------- Properties / Cache / Lock ----------
@@ -346,15 +353,27 @@ function createMock(options = {}) {
       const prompt = parts.filter((p) => p.text).map((p) => p.text).join('\n');
       let text;
       if (body.generationConfig && body.generationConfig.responseMimeType === 'application/json') {
+        const props = Object.keys((body.generationConfig.responseSchema || {}).properties || {});
+        const part = props.includes('activities') ? 'overview' : 'outcomes';
         g.lastSummaryPrompt = prompt;
-        text = JSON.stringify(g.summary || {
+        g.analysisCalls = (g.analysisCalls || []).concat(part);
+        const full = g.summary || {
+          waktu: '', tempat: 'Ruang rapat lantai 2',
           ringkasan: 'Rapat membahas jadwal distribusi.\n\nTim sepakat menambah satu armada.',
-          poinPenting: ['Jadwal distribusi Desember', 'Kebutuhan armada tambahan'],
-          keputusan: ['Menambah satu armada mulai minggu depan'],
-          actionItems: [{ tugas: 'Siapkan kontrak sewa armada', pic: 'Budi', deadline: '15 Desember 2026' }, { tugas: 'Kirim jadwal baru ke cabang', pic: '', deadline: '' }],
-          peserta: ['Budi', 'Sari'],
+          peserta: [{ nama: 'Budi', jabatan: 'Kepala Gudang' }, { nama: 'Sari', jabatan: '' }],
+          activities: [
+            { judul: 'Jadwal distribusi Desember', uraian: 'Jadwal disusun ulang karena permintaan naik.', pic: 'Budi', status: 'On Progress', remarks: 'Deadline: 12 Des 2026' },
+            { judul: 'Armada tambahan', uraian: 'Butuh satu armada lagi untuk rute timur.', pic: '', status: '', remarks: '' }
+          ],
+          keputusan: [{ judul: 'Tambah armada', uraian: 'Menambah satu armada mulai minggu depan' }],
+          actionItems: [{ tugas: 'Siapkan kontrak sewa armada', pic: 'Budi', deadline: '15 Desember 2026', hasil: 'Kontrak siap ditandatangani', ketergantungan: '', status: '' }, { tugas: 'Kirim jadwal baru ke cabang', pic: '', deadline: '', hasil: '', ketergantungan: '', status: '' }],
+          followUps: ['Rapat berikutnya membahas evaluasi rute timur.'],
+          appendix: [{ judul: 'Volume', uraian: 'Permintaan naik 20%.' }],
           perluKonfirmasi: ['Biaya sewa armada belum disebutkan']
-        });
+        };
+        const out = {};
+        for (const k of props) if (k in full) out[k] = full[k];
+        text = typeof g.analysisText === 'function' ? g.analysisText(part, out) : JSON.stringify(out);
       } else {
         g.segmentCalls++;
         const m = /rentang waktu (\d+):(\d+) sampai (\d+):(\d+)/.exec(prompt);

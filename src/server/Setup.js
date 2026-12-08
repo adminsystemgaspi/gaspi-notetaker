@@ -71,6 +71,14 @@ function reprocessMeeting() {
   }
 }
 
+/** Periksa template DOCX aktif: lokasi, tipe file, isi paket, dan uji pengisian. Tidak mengubah apa pun. */
+function checkTemplate() {
+  var r = Docx_.diagnose();
+  console.log(r.message);
+  if (r.info) console.log(JSON.stringify(r.info, null, 2));
+  return r;
+}
+
 /** Cek API key Gemini dan model yang dipakai, tanpa memproses rekaman. */
 function checkAiConnection() {
   try {

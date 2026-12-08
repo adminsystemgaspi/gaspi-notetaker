@@ -5,7 +5,8 @@
  *   upload     -> rekaman dari Drive dikirim bertahap ke Gemini Files API
  *   activate   -> tunggu file siap di Gemini, perkirakan durasi
  *   transcribe -> transkrip per segmen 10 menit, ditambahkan ke file transkrip di Drive
- *   summarize  -> ringkasan MoM terstruktur dari transkrip
+ *   summarize  -> analisis bagian 1: ringkasan, peserta, Activity / Development
+ *   outcomes   -> analisis bagian 2: keputusan, action item, follow-up, appendix
  *   document   -> DOCX dari template aktif
  *   done
  *
@@ -24,7 +25,7 @@ var Processor_ = (function () {
   var WORKER_ID = 'apps-script';
   var LEASE_MS = 6 * 60 * 1000;
   var BACKOFF_MIN = [1, 3, 10, 30, 60];
-  var STAGES = ['upload', 'activate', 'transcribe', 'summarize', 'document', 'done'];
+  var STAGES = ['upload', 'activate', 'transcribe', 'summarize', 'outcomes', 'document', 'done'];
 
   var GEMINI_MIME = {
     mp3: 'audio/mp3', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', flac: 'audio/flac',
@@ -316,20 +317,35 @@ var Processor_ = (function () {
         (est > 0 ? ' dari sekitar ' + Math.max(1, Math.round(est / 60)) + ' menit' : '');
       if (finished) {
         return saveJob(job.id, { segmentIndex: String(idx), stage: 'summarize', stageAttempts: '0', nextAttemptAt: '' },
-          { progressText: 'Menyusun ringkasan meeting', progressPercent: '88' });
+          { progressText: 'Menganalisis isi meeting', progressPercent: '88' });
       }
       job = saveJob(job.id, { segmentIndex: String(idx), stageAttempts: '0' }, { progressText: label, progressPercent: String(pct) });
     }
     return job;
   }
 
+  function meta(meeting) { return { title: meeting.title, meetingDate: meeting.meetingDate }; }
+
+  /** Analisis dibagi dua permintaan agar setiap jawaban AI tetap di bawah batas waktu UrlFetch. */
   function stageSummarize(job, meeting) {
     var transcript = Results_.transcriptText(meeting).trim();
     if (!transcript) throw new AppError_('no_speech', 'Tidak ada ucapan yang terdeteksi di rekaman ini.');
-    var data = Ai_.summarize(transcript, { title: meeting.title, meetingDate: meeting.meetingDate });
-    var resultId = Results_.save(meeting, data, 'ai', 'AI');
+    var data = Ai_.analyzeOverview(transcript, meta(meeting));
+    var resultId = Results_.save(meeting, data, 'ai-draft', 'AI');
+    return saveJob(job.id, { stage: 'outcomes', stageAttempts: '0', nextAttemptAt: '' },
+      { resultFileId: resultId, progressText: 'Menyusun keputusan, action item, dan tindak lanjut', progressPercent: '92' });
+  }
+
+  function stageOutcomes(job, meeting) {
+    var transcript = Results_.transcriptText(meeting).trim();
+    var draft = Results_.load(meeting);
+    var data = draft ? draft.data : Results_.normalize({});
+    var titles = data.activities.map(function (a) { return a.judul; }).filter(Boolean);
+    var out = Results_.normalize(Ai_.analyzeOutcomes(transcript, meta(meeting), titles));
+    ['keputusan', 'actionItems', 'followUps', 'appendix', 'perluKonfirmasi'].forEach(function (k) { data[k] = out[k]; });
+    var resultId = Results_.save(Db_.findById('Meetings', meeting.id), data, 'ai', 'AI');
     return saveJob(job.id, { stage: 'document', stageAttempts: '0', nextAttemptAt: '' },
-      { resultFileId: resultId, progressText: 'Membuat dokumen MoM', progressPercent: '95' });
+      { resultFileId: resultId, progressText: 'Membuat dokumen MoM', progressPercent: '96' });
   }
 
   function stageDocument(job, meeting) {
@@ -349,6 +365,7 @@ var Processor_ = (function () {
       case 'activate': return stageActivate(job, meeting, deadline);
       case 'transcribe': return stageTranscribe(job, meeting, deadline);
       case 'summarize': return stageSummarize(job, meeting);
+      case 'outcomes': return stageOutcomes(job, meeting);
       case 'document': return stageDocument(job, meeting);
       default: failJob(job, 'Tahap pemrosesan tidak dikenal.'); return null;
     }
@@ -425,7 +442,7 @@ var Processor_ = (function () {
       throw new AppError_('busy', 'Meeting ini sedang menunggu atau diproses.');
     }
     var current = meeting.resultFileId ? Results_.load(meeting) : null;
-    if (current && current.source !== 'ai') {
+    if (current && current.source === 'edited') {
       throw new AppError_('edited', 'Hasil meeting ini sudah diedit oleh ' + (current.updatedBy || 'pengguna') + '. Proses ulang dibatalkan agar suntingan tidak hilang.');
     }
     Db_.withLock(function () {

@@ -97,7 +97,10 @@ test('alur lengkap: upload -> antrean -> transkrip -> ringkasan -> DOCX -> unduh
 
   const res = m.call('meetings.result', { id: meeting.id }, u.token).data;
   assert.match(res.transcript, /detik 0 sampai 600[\s\S]*detik 600 sampai 1200[\s\S]*detik 1200 sampai 1500/);
-  assert.equal(res.result.keputusan[0], 'Menambah satu armada mulai minggu depan');
+  assert.equal(res.result.keputusan[0].uraian, 'Menambah satu armada mulai minggu depan');
+  assert.deepEqual(plain(m.state.gemini.analysisCalls), ['overview', 'outcomes'], 'analisis dua bagian, masing-masing sekali');
+  assert.equal(res.result.activities.length, 2);
+  assert.equal(res.result.peserta[0].jabatan, 'Kepala Gudang');
   assert.equal(res.result.actionItems[1].pic, '', 'PIC kosong tidak diisi karangan');
   assert.equal(res.canEdit, true);
   const row = m.sheetObjects('Meetings')[0];
@@ -377,4 +380,160 @@ test('proses ulang dari editor: hanya lewat Script Property, menolak hasil yang 
   const denied = m.gas.reprocessMeeting();
   assert.equal(denied.ok, false);
   assert.match(denied.message, /sudah diedit/);
+});
+
+// ---------- Template berbentuk contoh MoM (struktur seperti "Template MOM GTI") ----------
+
+/** DOCX tiruan dengan struktur yang sama seperti template MOM GTI (tanpa logo/merek perusahaan). */
+function gtiLikeTemplate() {
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"';
+  const rp = (b) => '<w:rPr>' + (b ? '<w:b/><w:bCs/>' : '') + '<w:sz w:val="20"/></w:rPr>';
+  const r = (t, b) => '<w:r>' + rp(b) + '<w:t xml:space="preserve">' + t + '</w:t></w:r>';
+  let pid = 0x1A2B3C00;
+  const p = (runs, extra = '') => '<w:p w14:paraId="' + (pid++).toString(16).toUpperCase() + '"><w:pPr>' + extra + '</w:pPr>' + runs + '</w:p>';
+  const li = (lvl, runs) => p(runs, '<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="' + lvl + '"/><w:numId w:val="19"/></w:numPr>');
+  const tc = (w, content, pr = '') => '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/>' + pr + '</w:tcPr>' + content + '</w:tc>';
+  const slot = tc(1800, p(r('Nama')) + p(r('[Jabatan]')));
+  const sample = (n) => '<w:tr w14:paraId="0000000' + n + '">' + tc(485, p(r(String(n)))) + tc(4500, p(r('Poin', true) + r(': ', true) + r('isi') + r('.')), '<w:gridSpan w:val="3"/>') +
+    tc(1417, p(r('Nama PIC'))) + tc(1427, p(r('On Progress', true))) + tc(3177, p(r('Deadline: 12 Des 2026'))) + '</w:tr>';
+  const table = '<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/></w:tblPr><w:tblGrid>' + [485, 1133, 1811, 1556, 1417, 1427, 3177].map((w) => '<w:gridCol w:w="' + w + '"/>').join('') + '</w:tblGrid>' +
+    '<w:tr>' + tc(1618, p(''), '<w:gridSpan w:val="2"/>') + tc(9388, p(r('[JUDUL MEETING', true) + r(' GTI', true) + r(']', true)), '<w:gridSpan w:val="5"/>') + '</w:tr>' +
+    '<w:tr>' + tc(1618, p(r('Date', true) + r(' :')) + p(r('tanggal')), '<w:gridSpan w:val="2"/>') + tc(6211, p(r('Time', true) + r(' : ') + r('jam')), '<w:gridSpan w:val="4"/>') + tc(3177, p(r('Venue', true) + r(' : Online (Zoom Meeting)'))) + '</w:tr>' +
+    '<w:tr>' + tc(1618, p(r('Participant', true)), '<w:gridSpan w:val="2"/><w:vMerge w:val="restart"/>') + slot + slot + slot + slot + '</w:tr>' +
+    '<w:tr>' + tc(1618, p(''), '<w:gridSpan w:val="2"/><w:vMerge/>') + slot + slot + slot + slot + '</w:tr>' +
+    '<w:tr>' + tc(485, p(r('No'))) + tc(4500, p(r('Activity / Development', true)), '<w:gridSpan w:val="3"/>') + tc(1417, p(r('PIC', true))) + tc(1427, p(r('DOC ', true))) + tc(3177, p(r('Remarks', true))) + '</w:tr>' +
+    [1, 2, 3].map(sample).join('') + '</w:tbl>';
+  const heading = (t) => p(r(t, true), '<w:ind w:left="426"/>');
+  const body = table + heading('Key Decisions') + [1, 2].map(() => li(0, r('Poin', true) + r(':', true)) + li(1, r('isi') + r('.'))).join('') +
+    heading('Follow-ups') + li(0, r('isi')) + heading('Appendix') + li(0, r('Poin:', true)) + li(1, r('isi.')) + p('') +
+    '<w:sectPr><w:footerReference w:type="default" r:id="rId9" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/><w:pgSz w:w="11907" w:h="16839"/></w:sectPr>';
+  const files = {
+    '[Content_Types].xml': '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+    'word/document.xml': '<?xml version="1.0" encoding="UTF-8"?><w:document ' + W + '><w:body>' + body + '</w:body></w:document>',
+    'word/footer1.xml': '<?xml version="1.0" encoding="UTF-8"?><w:ftr ' + W + '><w:p><w:r><w:t>Page </w:t></w:r><w:r><w:instrText> PAGE </w:instrText></w:r></w:p></w:ftr>',
+    'word/media/image1.png': Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
+  };
+  return zipLib.zip(Object.entries(files).map(([name, data]) => ({ name, data: Buffer.isBuffer(data) ? data : Buffer.from(data) })));
+}
+
+function analysisWith(counts) {
+  const n = (k, f) => Array.from({ length: counts[k] || 0 }, (_, i) => f(i + 1));
+  return {
+    waktu: '', tempat: 'Zoom',
+    ringkasan: 'Konteks rapat.\n\nTopik pertama dibahas rinci.',
+    peserta: n('peserta', (i) => ({ nama: 'Orang ' + i, jabatan: i === 1 ? 'Manajer' : '' })),
+    activities: n('activities', (i) => ({ judul: 'Topik ' + i, uraian: 'Uraian topik ' + i + ' & <detail>.', pic: i % 2 ? 'PIC ' + i : '', status: i % 3 ? 'On Progress' : '', remarks: i === 1 ? 'Deadline: 12 Des 2026' : '' })),
+    keputusan: n('keputusan', (i) => ({ judul: 'Keputusan ' + i, uraian: 'Alasan keputusan ' + i + '.\nImplikasi keputusan ' + i + '.' })),
+    actionItems: n('actionItems', (i) => ({ tugas: 'Tugas ' + i, pic: i === 1 ? 'Husen' : '', deadline: '', hasil: '', ketergantungan: '', status: '' })),
+    followUps: n('followUps', (i) => 'Tindak lanjut ' + i + '.'),
+    appendix: [{ judul: 'Data', uraian: 'Harga Rp7,5 juta per hari.' }],
+    perluKonfirmasi: ['Nama vendor kurang jelas (perlu dicek).']
+  };
+}
+
+function runWithTemplate(templateBuf, counts, title = 'GTI Meeting') {
+  const m = boot();
+  m.state.gemini.summary = analysisWith(counts);
+  const up = m.call('templates.upload', { name: 'MOM GTI', fileName: 'Template MOM GTI.docx', data: templateBuf.toString('base64') }, m.adminToken);
+  assert.equal(up.ok, true, JSON.stringify(up));
+  m.call('templates.setActive', { id: up.data.template.id }, m.adminToken);
+  const u = user(m, 'tester' + Math.floor(Math.random() * 1e6));
+  const { meeting } = upload(m, u.token, title);
+  drain(m);
+  const d = m.call('meetings.get', { id: meeting.id }, u.token).data;
+  assert.equal(d.status, 'completed', d.errorMessage);
+  const row = m.sheetObjects('Meetings')[0];
+  return { m, u, meeting, row, out: toBuffer(m.state.files.get(row.momFileId).blob._bytes), tplFileId: m.sheetObjects('Templates')[0].docxFileId };
+}
+
+const texts = (xml) => (xml.match(/<w:t[^>]*>[^<]*<\/w:t>/g) || []).map((t) => t.replace(/<[^>]+>/g, '')).join('');
+
+test('template contoh MoM (struktur GTI): tabel lebih dari 12 baris, >4 keputusan, banyak follow-up, format dipertahankan', () => {
+  const tpl = gtiLikeTemplate();
+  const { out } = runWithTemplate(tpl, { peserta: 10, activities: 20, keputusan: 6, actionItems: 5, followUps: 4 });
+  const parts = zipLib.unzip(out);
+  const orig = zipLib.unzip(tpl);
+  for (const p of orig) {
+    if (p.name === 'word/document.xml') continue;
+    assert.ok(parts.find((x) => x.name === p.name).data.equals(p.data), 'bagian tidak berubah: ' + p.name);
+  }
+  const xml = parts.find((p) => p.name === 'word/document.xml').data.toString('utf8');
+  const all = texts(xml);
+  // Contoh dari template tidak tersisa.
+  for (const s of ['[JUDUL', 'Nama PIC', 'Poin:', 'tanggal', 'Online (Zoom Meeting)', 'Deadline: 12 Des 2026Poin']) assert.ok(!all.includes(s), 'contoh template dibuang: ' + s);
+  assert.ok(all.includes('GTI Meeting') && all.includes('7 Desember 2026') && all.includes('Venue : Zoom') && all.includes('Time : Perlu dikonfirmasi'));
+  // 20 baris Activity (template hanya punya 3 baris contoh), nomor berurutan, format sel ikut.
+  const rows = xml.match(/<w:tr[\s>][\s\S]*?<\/w:tr>/g);
+  const actRows = rows.filter((r) => /Uraian topik \d+/.test(r));
+  assert.equal(actRows.length, 20);
+  actRows.forEach((r, i) => {
+    assert.ok(texts(r).startsWith(String(i + 1) + 'Topik ' + (i + 1) + ': Uraian topik'), texts(r));
+    assert.ok(r.includes('<w:gridSpan w:val="3"/>') && r.includes('<w:cantSplit/>'));
+  });
+  assert.ok(texts(actRows[1]).includes('Belum ditentukan'), 'PIC kosong tidak dikarang');
+  assert.ok(texts(actRows[2]).includes('Perlu dikonfirmasi'), 'DOC kosong ditandai');
+  assert.ok(xml.includes('Uraian topik 1 &amp; &lt;detail&gt;.'), 'karakter khusus di-escape');
+  assert.ok(/<w:b\/><w:bCs\/><w:sz w:val="20"\/><\/w:rPr><w:t xml:space="preserve">Topik 1: /.test(xml), 'judul pembahasan tebal seperti "Poin:"');
+  // Peserta: 10 orang -> 3 baris berisi 4 slot, sel "Participant" digabung vertikal.
+  const pRows = rows.filter((r) => /Orang \d+/.test(r));
+  assert.equal(pRows.length, 3);
+  assert.ok(pRows[0].includes('w:vMerge w:val="restart"') && pRows[2].includes('<w:vMerge/>'));
+  assert.ok(texts(pRows[0]).includes('Orang 1[Manajer]'));
+  // Key Decisions: 6 (template 2 contoh), dua tingkat daftar.
+  for (let i = 1; i <= 6; i++) assert.ok(all.includes('Keputusan ' + i + ':') && all.includes('Implikasi keputusan ' + i + '.'));
+  assert.equal((xml.match(/<w:ilvl w:val="1"\/>/g) || []).length, 6 * 2 + 2, 'uraian keputusan + appendix di tingkat kedua');
+  // Follow-ups: 5 action item (dengan PIC/Target) + 4 tindak lanjut.
+  assert.ok(all.includes('Tugas 1. PIC: Husen. Target: Perlu dikonfirmasi.'));
+  assert.ok(all.includes('Tugas 2. PIC: Belum ditentukan.'));
+  for (let i = 1; i <= 4; i++) assert.ok(all.includes('Tindak lanjut ' + i + '.'));
+  assert.ok(all.includes('Perlu dikonfirmasi:') && all.includes('Nama vendor kurang jelas (perlu dicek).'), 'hal perlu konfirmasi di Appendix');
+  // Tidak ada ID paragraf ganda dari baris yang digandakan.
+  const ids = xml.match(/w14:paraId="[^"]+"/g) || [];
+  assert.equal(new Set(ids).size, ids.length);
+  fs.mkdirSync(path.join(__dirname, '..', 'tmp'), { recursive: true });
+  fs.writeFileSync(path.join(__dirname, '..', 'tmp', 'hasil-template-gti-tiruan.docx'), out);
+});
+
+test('template contoh MoM: data sedikit, baris peserta kedua dibuang, bagian kosong diberi keterangan', () => {
+  const { out } = runWithTemplate(gtiLikeTemplate(), { peserta: 2, activities: 1, keputusan: 0, actionItems: 0, followUps: 0 });
+  const xml = zipLib.unzip(out).find((p) => p.name === 'word/document.xml').data.toString('utf8');
+  const all = texts(xml);
+  assert.equal((xml.match(/Orang \d/g) || []).length, 2);
+  assert.ok(!/Nama\[|\[Jabatan\]|Nama PIC/.test(all), all.slice(0, 400));
+  assert.ok(all.includes('Tidak ada keputusan yang tercatat.') && all.includes('Tidak ada tindak lanjut yang tercatat.'));
+  assert.ok(!/<w:b\/>[^<]*<w:bCs\/>[^<]*<w:sz w:val="20"\/><\/w:rPr><w:t xml:space="preserve">Tidak ada keputusan/.test(xml), 'keterangan kosong tidak tebal');
+});
+
+test('file template asli di Drive tidak diubah; DOCX hasil dibuat sebagai file baru', () => {
+  const tpl = gtiLikeTemplate();
+  const { m, tplFileId, row } = runWithTemplate(tpl, { peserta: 1, activities: 2 });
+  assert.ok(toBuffer(m.state.files.get(tplFileId).blob._bytes).equals(tpl));
+  assert.notEqual(row.momFileId, tplFileId);
+});
+
+test('checkTemplate: diagnosis template aktif (tipe file, isi paket, mode pengisian) tanpa mengubah apa pun', () => {
+  const m = boot();
+  const up = m.call('templates.upload', { name: 'MOM GTI', fileName: 'Template MOM GTI.docx', data: gtiLikeTemplate().toString('base64') }, m.adminToken);
+  m.call('templates.setActive', { id: up.data.template.id }, m.adminToken);
+  const r = plain(m.gas.checkTemplate());
+  assert.equal(r.ok, true, r.message);
+  assert.equal(r.info.fillMode, 'structured');
+  assert.equal(r.info.firstBytes, '50 4b 03 04');
+  assert.match(r.info.unzipOriginalBlob, /^gagal/, 'Utilities.unzip menolak blob bertipe DOCX: akar masalah "template rusak"');
+  assert.equal(r.info.outputValid, true);
+});
+
+test('template asli MOM GTI (opsional, GASPI_GTI_TEMPLATE): 25 baris, 7 keputusan, semua bagian lain identik', { skip: !process.env.GASPI_GTI_TEMPLATE }, () => {
+  const tpl = fs.readFileSync(process.env.GASPI_GTI_TEMPLATE);
+  const { out } = runWithTemplate(tpl, { peserta: 9, activities: 25, keputusan: 7, actionItems: 8, followUps: 3 });
+  const parts = zipLib.unzip(out);
+  for (const p of zipLib.unzip(tpl)) {
+    if (p.name === 'word/document.xml') continue;
+    assert.ok(parts.find((x) => x.name === p.name).data.equals(p.data), 'tidak berubah: ' + p.name);
+  }
+  const xml = parts.find((p) => p.name === 'word/document.xml').data.toString('utf8');
+  assert.equal((xml.match(/Uraian topik \d+/g) || []).length, 25);
+  assert.ok(!texts(xml).includes('Nama PIC') && !texts(xml).includes('[JUDUL'));
+  fs.mkdirSync(path.join(__dirname, '..', 'tmp'), { recursive: true });
+  fs.writeFileSync(path.join(__dirname, '..', 'tmp', 'hasil-template-gti-asli.docx'), out);
 });

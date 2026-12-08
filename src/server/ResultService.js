@@ -5,7 +5,7 @@
  * batas 50.000 karakter per sel. Sheet Meetings hanya menyimpan ID file-nya.
  */
 var Results_ = (function () {
-  var LIMITS = { text: 20000, item: 1000, items: 100 };
+  var LIMITS = { text: 30000, item: 3000, items: 200 };
 
   function cleanText(value, max) {
     return Util_.trimString(value === null || value === undefined ? '' : value, max || LIMITS.text);
@@ -13,22 +13,49 @@ var Results_ = (function () {
 
   function cleanList(list) {
     if (!Array.isArray(list)) return [];
-    return list.map(function (x) { return cleanText(x, LIMITS.item); }).filter(Boolean).slice(0, LIMITS.items);
+    return list.map(function (x) { return cleanText(typeof x === 'object' && x ? (x.uraian || x.teks || '') : x, LIMITS.item); })
+      .filter(Boolean).slice(0, LIMITS.items);
   }
 
-  /** Bentuk baku hasil MoM. Dipakai untuk keluaran AI maupun hasil edit pengguna. */
+  /** Daftar objek: setiap field dibersihkan; baris yang semua field-nya kosong dibuang. */
+  function cleanObjects(list, fields, fromString) {
+    if (!Array.isArray(list)) return [];
+    return list.slice(0, LIMITS.items).map(function (x) {
+      if (typeof x === 'string') x = fromString(x);
+      x = x || {};
+      var o = {};
+      Object.keys(fields).forEach(function (k) { o[k] = cleanText(x[k], fields[k]); });
+      return o;
+    }).filter(function (o) { return Object.keys(o).some(function (k) { return o[k]; }); });
+  }
+
+  var F = {
+    peserta: { nama: 200, jabatan: 200 },
+    activities: { judul: 300, uraian: LIMITS.item, pic: 300, status: 100, remarks: 1000 },
+    keputusan: { judul: 300, uraian: LIMITS.item },
+    actionItems: { tugas: LIMITS.item, pic: 300, deadline: 200, hasil: 1000, ketergantungan: 1000, status: 100 },
+    appendix: { judul: 300, uraian: LIMITS.item }
+  };
+
+  /**
+   * Bentuk baku hasil MoM. Dipakai untuk keluaran AI maupun hasil edit pengguna.
+   * Hasil versi lama (poinPenting, keputusan berupa teks, peserta berupa nama) dikonversi.
+   */
   function normalize(data) {
     data = data || {};
-    var items = Array.isArray(data.actionItems) ? data.actionItems : [];
+    var activities = data.activities;
+    if (!Array.isArray(activities) && Array.isArray(data.poinPenting)) activities = data.poinPenting;
+    var asBody = function (s) { return { judul: '', uraian: s }; };
     return {
+      waktu: cleanText(data.waktu, 200),
+      tempat: cleanText(data.tempat, 300),
       ringkasan: cleanText(data.ringkasan),
-      poinPenting: cleanList(data.poinPenting),
-      keputusan: cleanList(data.keputusan),
-      actionItems: items.slice(0, LIMITS.items).map(function (a) {
-        a = a || {};
-        return { tugas: cleanText(a.tugas, LIMITS.item), pic: cleanText(a.pic, 200), deadline: cleanText(a.deadline, 100) };
-      }).filter(function (a) { return a.tugas || a.pic || a.deadline; }),
-      peserta: cleanList(data.peserta),
+      peserta: cleanObjects(data.peserta, F.peserta, function (s) { return { nama: s }; }),
+      activities: cleanObjects(activities, F.activities, asBody),
+      keputusan: cleanObjects(data.keputusan, F.keputusan, asBody),
+      actionItems: cleanObjects(data.actionItems, F.actionItems, function (s) { return { tugas: s }; }),
+      followUps: cleanList(data.followUps),
+      appendix: cleanObjects(data.appendix, F.appendix, asBody),
       perluKonfirmasi: cleanList(data.perluKonfirmasi)
     };
   }
@@ -46,7 +73,7 @@ var Results_ = (function () {
 
   /** Simpan hasil ke Drive. Mengembalikan ID file. Dipanggil di luar lock (operasi Drive). */
   function save(meeting, data, source, actorName) {
-    var payload = JSON.stringify({ version: 1, source: source, updatedAt: Util_.nowIso(), updatedBy: actorName || '', data: normalize(data) });
+    var payload = JSON.stringify({ version: 2, source: source, updatedAt: Util_.nowIso(), updatedBy: actorName || '', data: normalize(data) });
     if (meeting.resultFileId) {
       try {
         DriveApp.getFileById(meeting.resultFileId).setContent(payload);
