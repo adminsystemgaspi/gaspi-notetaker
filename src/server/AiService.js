@@ -30,6 +30,12 @@ var Ai_ = (function () {
     return Props_.get(Config_.PROPS.GEMINI_MODEL) || Config_.PROCESSING.DEFAULT_MODEL;
   }
 
+  /** Model cadangan (opsional) bila model utama sedang kelebihan beban (HTTP 503). */
+  function fallbackModel() {
+    var m = Props_.get(Config_.PROPS.GEMINI_FALLBACK_MODEL);
+    return m && m !== model() ? m : '';
+  }
+
   function isConfigured() {
     return !!Props_.get(Config_.PROPS.GEMINI_API_KEY);
   }
@@ -142,11 +148,19 @@ var Ai_ = (function () {
   }
 
   function generate(parts, generationConfig) {
-    return json(BASE + '/v1beta/models/' + encodeURIComponent(model()) + ':generateContent', {
-      contents: [{ role: 'user', parts: parts }],
-      generationConfig: generationConfig
-    });
+    var body = { contents: [{ role: 'user', parts: parts }], generationConfig: generationConfig };
+    var url = function (m) { return BASE + '/v1beta/models/' + encodeURIComponent(m) + ':generateContent'; };
+    try {
+      return json(url(model()), body);
+    } catch (e) {
+      var fb = fallbackModel();
+      if (!(e instanceof AiError_) || e.code !== 'ai_unavailable' || !fb) throw e;
+      console.warn('Model ' + model() + ' sibuk, mencoba model cadangan ' + fb);
+      try { return json(url(fb), body); }
+      catch (e2) { throw e2 instanceof AiError_ && !e2.retryable ? e : e2; } // cadangan salah konfigurasi: laporkan galat asli
+    }
   }
+
 
   function filePart(file) {
     return { file_data: { mime_type: file.mimeType, file_uri: file.uri } };
@@ -335,6 +349,7 @@ var Ai_ = (function () {
   return {
     isConfigured: isConfigured,
     model: model,
+    fallbackModel: fallbackModel,
     startUpload: startUpload,
     uploadChunk: uploadChunk,
     getFile: getFile,

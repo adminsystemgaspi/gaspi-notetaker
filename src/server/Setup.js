@@ -85,9 +85,13 @@ function checkAiConnection() {
     var models = Ai_.listModels();
     var current = Ai_.model();
     var ok = models.indexOf(current) !== -1;
-    var message = ok
+    var flash = models.filter(function (m) { return /flash/.test(m); }).join(', ');
+    var fb = Ai_.fallbackModel();
+    var message = (ok
       ? 'API key valid. Model "' + current + '" tersedia.'
-      : 'API key valid, tetapi model "' + current + '" tidak tersedia. Pilih salah satu dan isi Script Property GEMINI_MODEL: ' + models.filter(function (m) { return /flash/.test(m); }).join(', ');
+      : 'API key valid, tetapi model "' + current + '" tidak tersedia. Pilih salah satu dan isi Script Property GEMINI_MODEL.') +
+      ' Model cadangan (GEMINI_FALLBACK_MODEL): ' + (fb ? '"' + fb + '" ' + (models.indexOf(fb) !== -1 ? 'tersedia' : 'TIDAK tersedia') : 'belum diisi') +
+      '. Model flash yang tersedia: ' + flash;
     console.log(message);
     return { ok: ok, message: message };
   } catch (e) {

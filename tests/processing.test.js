@@ -549,3 +549,15 @@ test('penanda akhir audio palsu dari model diabaikan bila durasi rekaman diketah
   assert.match(t, /detik 1200 sampai 1800[\s\S]*detik 1800 sampai 1900/, 'segmen setelah penanda palsu tetap ditranskrip');
   assert.equal(m.state.gemini.segmentCalls, 4);
 });
+
+test('model utama kelebihan beban (503): permintaan dialihkan sekali ke model cadangan bila diisi', () => {
+  const m = boot();
+  m.state.properties.GEMINI_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+  const u = user(m, 'irma');
+  for (let i = 0; i < 6; i++) m.state.gemini.failures.push({ match: 'gemini-3.5-flash-lite:generateContent', code: 503, message: 'This model is currently experiencing high demand.' });
+  const { meeting } = upload(m, u.token, 'Rapat Sibuk');
+  drain(m);
+  assert.equal(m.call('meetings.get', { id: meeting.id }, u.token).data.status, 'completed');
+  assert.ok(m.state.gemini.requests.some((r) => r.url.includes('gemini-3.1-flash-lite:generateContent')), 'model cadangan dipakai');
+  assert.match(plain(m.gas.checkAiConnection()).message, /Model cadangan \(GEMINI_FALLBACK_MODEL\): "gemini-3.1-flash-lite" tersedia/);
+});
